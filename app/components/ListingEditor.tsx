@@ -9,7 +9,6 @@ import {
   PLATFORMS,
   SELLER_ONLY_FIELDS,
   SHIPPING_OPTIONS,
-  defectPhotos,
   emptyListing,
   formatPrice,
   listingText,
@@ -31,6 +30,10 @@ import {
   type ProductImageOptions,
 } from "@/lib/product-image";
 import { downloadBlob, makeZip, safeFileName } from "@/lib/zip";
+import { CopyIcon, DownloadIcon, NextIcon, OutIcon, PrevIcon } from "./icons";
+import { PhotoNumber } from "./PhotoTile";
+import { PricePlot } from "./PricePlot";
+import { btnPrimary, btnSecondary, btnText, cardCls, checkRow, inputCls } from "./ui";
 import type {
   Listing,
   Photo,
@@ -40,9 +43,6 @@ import type {
 } from "@/lib/types";
 
 const IMAGE_OPTS_KEY = "photo-demo:productImageOptions";
-
-const inputCls =
-  "w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -56,25 +56,11 @@ function loadImageOptions(): ProductImageOptions {
   }
 }
 
-function Section({
-  title,
-  step,
-  children,
-  right,
-}: {
-  title: string;
-  step?: string;
-  children: React.ReactNode;
-  right?: React.ReactNode;
-}) {
+function Card({ title, right, children }: { title: string; right?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border border-neutral-200 dark:border-neutral-800 p-3 sm:p-4 space-y-3">
-      <div className="flex items-center gap-2">
-        <h3 className="text-sm font-semibold">
-          {step && <span className="text-neutral-400 mr-1">{step}</span>}
-          {title}
-        </h3>
-        <span className="flex-1" />
+    <section className={cardCls}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 mb-3 -mt-1 min-h-8">
+        <h2 className="text-[17px] font-semibold">{title}</h2>
         {right}
       </div>
       {children}
@@ -82,17 +68,16 @@ function Section({
   );
 }
 
+type Tab = "info" | "price" | "publish";
+
 export function ListingEditor({
   product,
   index,
-  total,
   photos,
   onField,
   onPhoto,
   onReorder,
   onAiFill,
-  autoPrice,
-  onAutoPrice,
   onPrev,
   onNext,
   onClose,
@@ -100,16 +85,12 @@ export function ListingEditor({
 }: {
   product: Product;
   index: number;
-  total: number;
   /** 依上架順序排好的照片（第 1 張是封面） */
   photos: Photo[];
   onField: <K extends keyof Listing>(key: K, value: Listing[K]) => void;
   onPhoto: (photoId: string, patch: { role?: PhotoRole; note?: string }) => void;
   onReorder: (photoIds: string[]) => void;
   onAiFill: (overwrite: boolean) => void;
-  /** 「填完順便查行情」開關（預設關閉） */
-  autoPrice: boolean;
-  onAutoPrice: (on: boolean) => void;
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
@@ -120,43 +101,36 @@ export function ListingEditor({
   const aiRunning = product.infoStatus === "running" || product.priceStatus === "running";
   const missing = missingFields(listing);
 
-  // 鎖住背後頁面的捲動
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, []);
-
-  // 換商品時捲回頂端
-  const scrollRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0 });
-  }, [product.id]);
+  /** 電腦版「資料」和「價格」並排在同一頁；手機分開 */
+  const [tab, setTab] = useState<Tab>("info");
+  const changeTab = (t: Tab) => {
+    setTab(t);
+    window.scrollTo(0, 0);
+  };
 
   /** AI 填的欄位標示「AI」，提醒要確認 */
-  const aiTag = (k: keyof Listing) => {
+  const aiFilled = (k: keyof Listing) => {
     const v = listing[k];
     const filled = Array.isArray(v) ? v.length > 0 : String(v).trim() !== "";
-    if (!filled || edited.has(k) || SELLER_ONLY_FIELDS.includes(k)) return null;
-    return (
-      <span className="ml-1 text-[10px] px-1 rounded bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300 align-middle">
-        AI
-      </span>
-    );
+    return filled && !edited.has(k) && !SELLER_ONLY_FIELDS.includes(k);
   };
 
   const label = (text: string, k?: keyof Listing, hint?: string) => (
-    <span className="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
-      {text}
-      {k && aiTag(k)}
-      {hint && <span className="ml-1 font-normal text-neutral-400">{hint}</span>}
+    <span className="flex justify-between gap-2 mb-1.5 text-[13px] text-muted">
+      <span>{text}</span>
+      <span className="text-right">
+        {hint}
+        {k && aiFilled(k) && (
+          <span title="AI 填的，請確認" className="ml-1.5">
+            AI
+          </span>
+        )}
+      </span>
     </span>
   );
 
   const text = (k: keyof Listing, labelText: string, opts?: { placeholder?: string; hint?: string; numeric?: boolean }) => (
-    <label className="block">
+    <label className="block min-w-0">
       {label(labelText, k, opts?.hint)}
       <input
         className={inputCls}
@@ -193,7 +167,8 @@ export function ListingEditor({
     ids.splice(to, 0, x);
     onReorder(ids);
   };
-  const defects = defectPhotos(photos);
+  /** 拖曳排序（電腦）；手機用照片下方的按鈕 */
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
 
   // ---------- 查價 ----------
   const defaultQuery = searchQuery(listing);
@@ -202,13 +177,18 @@ export function ListingEditor({
   const [aiPrice, setAiPrice] = useState<PriceResponseBody | null>(null);
   const [aiPriceBusy, setAiPriceBusy] = useState(false);
   const [aiPriceErr, setAiPriceErr] = useState<string | null>(null);
+  // 查價要 10–20 秒，期間可能已經換到別的商品：結果只給當初那一件
+  const productIdRef = useRef(product.id);
   useEffect(() => {
+    productIdRef.current = product.id;
     setQuery(null);
     setAiPrice(null);
     setAiPriceErr(null);
+    setAiPriceBusy(false);
   }, [product.id]);
   const q = (query ?? defaultQuery).trim();
-  const stats = priceStats(parsePrices(listing.priceRefs));
+  const refPrices = parsePrices(listing.priceRefs);
+  const stats = priceStats(refPrices);
 
   const askAiPrice = async () => {
     if (!q || aiPriceBusy) return;
@@ -220,11 +200,11 @@ export function ListingEditor({
         query: q,
         condition: listing.condition || undefined,
       });
-      if (pid === product.id) setAiPrice(res);
+      if (pid === productIdRef.current) setAiPrice(res);
     } catch (e) {
-      setAiPriceErr(errMsg(e));
+      if (pid === productIdRef.current) setAiPriceErr(errMsg(e));
     } finally {
-      setAiPriceBusy(false);
+      if (pid === productIdRef.current) setAiPriceBusy(false);
     }
   };
 
@@ -262,15 +242,25 @@ export function ListingEditor({
   const imgBlobRef = useRef<Blob | null>(null);
   const imgUrlRef = useRef<string | null>(null);
 
-  // 資料或照片變動後稍等一下再重畫預覽
+  // 換商品時不要留著上一件的圖
+  useEffect(() => {
+    setImgUrl(null);
+    setImgErr(null);
+  }, [product.id]);
+
+  // 只在「上架」分頁畫預覽；資料或照片變動後稍等一下再重畫
+  const showImage = tab === "publish";
   const imageKey = JSON.stringify([
+    showImage, product.id,
     photos.map((p) => [p.id, p.role, p.note]),
     listing.title, listing.name, listing.brand, listing.model, listing.size, listing.color,
     listing.condition, listing.conditionNote, listing.accessories, listing.price, listing.originalPrice,
     imgOpts,
   ]);
   useEffect(() => {
-    if (photos.length === 0) return;
+    // 舊圖先作廢，避免重畫前按下載拿到舊資料
+    imgBlobRef.current = null;
+    if (!showImage || photos.length === 0) return;
     let cancelled = false;
     const t = setTimeout(() => {
       renderProductImage(photos, listing, imgOpts)
@@ -283,7 +273,7 @@ export function ListingEditor({
           setImgUrl(imgUrlRef.current);
         })
         .catch((e) => !cancelled && setImgErr(errMsg(e)));
-    }, 500);
+    }, 250);
     return () => {
       cancelled = true;
       clearTimeout(t);
@@ -344,152 +334,153 @@ export function ListingEditor({
     }
   };
 
+  const [savedDefault, setSavedDefault] = useState(false);
+  const priceYear = Number(listing.officialPriceYear);
+  const priceAge = priceYear >= 1950 ? new Date().getFullYear() - priceYear : 0;
+
   // ---------- 畫面 ----------
+  const needsFill = product.infoStatus !== "done" && !listing.title.trim();
+  const statusText = aiRunning
+    ? product.infoStatus === "running"
+      ? "AI 看照片填資料中…"
+      : "AI 上網查行情中…"
+    : missing.length === 0
+    ? "資料齊全，可以上架"
+    : `還缺${missing.join("、")}`;
+  const status = (
+    <p role="status" className={`text-sm lg:text-[15px] ${!aiRunning && missing.length > 0 ? "text-flaw font-medium" : "text-muted"}`}>
+      {statusText}
+    </p>
+  );
+  const title = listing.title || listing.name || "尚未填寫";
+  const iconBtn = "w-11 h-11 flex-none flex items-center justify-center rounded-lg disabled:opacity-25";
+  /** 手機一次只看一個分頁，電腦「資料」「價格」一起看 */
+  const infoCls = tab === "info" ? "" : "hidden lg:flex";
+  const priceCls = tab === "price" ? "" : "hidden lg:flex";
+  const tabBtn = (t: Tab, labelText: string) => (
+    <button
+      type="button"
+      onClick={() => changeTab(t)}
+      aria-current={tab === t ? "page" : undefined}
+      className={`flex-1 min-h-[46px] border-b-3 ${tab === t ? "border-ink font-semibold" : "border-transparent text-muted font-medium"}`}
+    >
+      {labelText}
+    </button>
+  );
+  const segBtn = (on: boolean, onClick: () => void, labelText: string) => (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      className={`min-h-11 px-4 rounded-[7px] text-[15px] ${on ? "bg-surface font-semibold shadow-sm" : "text-muted font-medium"}`}
+    >
+      {labelText}
+    </button>
+  );
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex sm:items-center sm:justify-center sm:p-4" role="dialog" aria-modal>
-      <div className="bg-white dark:bg-neutral-950 w-full h-full sm:h-[94vh] sm:max-w-6xl sm:rounded-xl overflow-hidden flex flex-col shadow-2xl">
-        {/* 標頭 */}
-        <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5 border-b border-neutral-200 dark:border-neutral-800">
-          <button
-            type="button"
-            onClick={onPrev}
-            disabled={!onPrev}
-            className="w-8 h-8 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-30"
-            aria-label="上一個商品"
-          >
-            ‹
+    <div className="flex flex-col pb-28 lg:pb-0">
+      {/* 手機頁首 */}
+      <div className="lg:hidden sticky top-0 z-20 bg-surface border-b border-line">
+        <div className="flex items-center gap-0.5 px-1.5 pt-2">
+          <button type="button" onClick={onClose} className={iconBtn} aria-label="回商品清單">
+            <PrevIcon size={20} />
           </button>
-          <div className="min-w-0 flex-1">
-            <div className="text-xs text-neutral-500">
-              商品 {index + 1} / {total} · 上架資料
-            </div>
-            <div className="font-semibold truncate">
-              {listing.title || listing.name || "（尚未填寫標題）"}
-            </div>
+          <div className="flex-1 min-w-0">
+            <h1 className="text-lg font-semibold leading-snug truncate">{title}</h1>
+            {status}
           </div>
-          <button
-            type="button"
-            onClick={onNext}
-            disabled={!onNext}
-            className="w-8 h-8 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-30"
-            aria-label="下一個商品"
-          >
-            ›
+          <button type="button" onClick={onPrev} disabled={!onPrev} className={`${iconBtn} rotate-90`} aria-label="上一件商品">
+            <PrevIcon size={20} />
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-1 rounded-md bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 px-3 py-1.5 text-sm font-medium"
-          >
-            完成
+          <button type="button" onClick={onNext} disabled={!onNext} className={`${iconBtn} rotate-90`} aria-label="下一件商品">
+            <NextIcon size={20} />
           </button>
         </div>
+        <nav aria-label="這件商品" className="flex px-4">
+          {tabBtn("info", "資料")}
+          {tabBtn("price", "價格")}
+          {tabBtn("publish", "上架")}
+        </nav>
+      </div>
 
-        {/* 完成度 */}
-        <div
-          className={`px-3 sm:px-4 py-1.5 text-xs border-b border-neutral-100 dark:border-neutral-900 ${
-            missing.length === 0
-              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
-              : "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-          }`}
-        >
-          {missing.length === 0 ? "✓ 上架必填資料都齊了，可以複製文字、下載照片包去上架" : `還缺：${missing.join("、")}`}
+      {/* 電腦標題 */}
+      <div className="hidden lg:flex items-center justify-between gap-6 mb-6">
+        <div className="min-w-0">
+          <h1 className="text-[26px] font-bold leading-snug">{title}</h1>
+          {status}
         </div>
+        <nav aria-label="這件商品" className="flex-none flex gap-1 p-1 rounded-[10px] bg-sunken">
+          {segBtn(tab !== "publish", () => changeTab("info"), "資料與價格")}
+          {segBtn(tab === "publish", () => changeTab("publish"), "上架")}
+        </nav>
+      </div>
 
-        <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 sm:p-4">
-          {/* AI 填寫 */}
-          <div className="rounded-lg bg-violet-50 dark:bg-violet-950/30 border border-violet-200 dark:border-violet-900 p-3 space-y-2">
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => onAiFill(false)}
-                disabled={aiRunning}
-                className="flex-1 min-w-40 rounded-md bg-violet-600 text-white px-3 py-2 text-sm font-semibold disabled:opacity-50 hover:bg-violet-700"
-              >
-                {product.infoStatus === "running"
-                  ? "AI 看照片填資料中…"
-                  : product.priceStatus === "running"
-                  ? "AI 上網查行情中…"
-                  : "🤖 AI 看照片填入空白欄位"}
-              </button>
-              <button
-                type="button"
-                onClick={() => onAiFill(true)}
-                disabled={aiRunning}
-                className="rounded-md border border-violet-300 dark:border-violet-800 text-violet-700 dark:text-violet-300 px-3 py-2 text-sm disabled:opacity-50"
-                title="AI 重新判斷，覆蓋 AI 填過的欄位；你手動改過的欄位和照片標記會保留"
-              >
-                重新填寫
-              </button>
-            </div>
-            <p className="text-xs text-violet-800/80 dark:text-violet-300/80">
-              AI 會看這個商品的照片（最多 10 張），填入品名、品牌、型號、規格、品相、描述，並標記每張照片拍的是什麼。標「AI」的欄位請確認一下；你改過的欄位不會被覆蓋。售價、交易方式要自己填。
-            </p>
-            <label className="flex items-start gap-2 text-xs text-violet-900 dark:text-violet-200">
-              <input
-                type="checkbox"
-                checked={autoPrice}
-                onChange={(e) => onAutoPrice(e.target.checked)}
-                className="mt-0.5 accent-violet-600"
-              />
-              <span>
-                <span className="font-medium">填完順便查行情</span>
-                <span className="block text-violet-800/70 dark:text-violet-300/70">
-                  用 AI 認出的品牌型號上網查：官方原定價（含年份）、目前新品價、二手行情，填入空白的參考價並記到查價筆記；售價不會動。每件多 10–20 秒，也會用掉搜尋額度；型號不確定時建議先關掉，確認型號後再到下面按「AI 上網查行情」。
-                </span>
-              </span>
-            </label>
-            {product.infoStatus === "error" && (
-              <p className="text-xs text-red-600">AI 填寫失敗：{product.infoError}</p>
-            )}
-            {product.priceStatus === "error" && (
-              <p className="text-xs text-red-600">自動查行情失敗：{product.priceError}</p>
-            )}
+      <div className="px-4 pt-4 lg:p-0 flex flex-col gap-5 lg:gap-6">
+        {(product.infoStatus === "error" || product.priceStatus === "error") && (
+          <div role="alert" className="rounded-xl border border-flaw px-4 py-3 text-sm text-flaw">
+            {product.infoStatus === "error" && <p>AI 填寫失敗：{product.infoError}</p>}
+            {product.priceStatus === "error" && <p>自動查行情失敗：{product.priceError}</p>}
           </div>
+        )}
 
-          <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:items-start">
-            {/* ================= 左欄：照片對照、商品圖 ================= */}
-            <div className="space-y-4">
-              <Section
-                step="1"
-                title="照片與品相對照"
-                right={<span className="text-xs text-neutral-500">{photos.length} 張，依上架順序</span>}
-              >
-                <p className="text-xs text-neutral-500">
-                  上傳到各平台時照這個順序；第 1 張是封面。每張標記拍的是什麼，瑕疵照寫位置，品相說明和描述會自動對照「第幾張」。下載照片包時檔名也會是「01_正面.jpg」這樣。
-                </p>
-                <ol className="space-y-2">
-                  {photos.map((p, i) => (
-                    <li
-                      key={p.id}
-                      className={`flex gap-2 items-start rounded-md p-1.5 ${
-                        p.role === "瑕疵" ? "bg-red-50 dark:bg-red-950/30" : "bg-neutral-50 dark:bg-neutral-900"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onZoom(p.id)}
-                        className="relative w-16 h-16 flex-shrink-0 rounded overflow-hidden bg-neutral-200 dark:bg-neutral-800"
-                        title="放大檢視"
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={p.previewUrl} alt={p.name} className="w-full h-full object-cover" />
-                        <span className="absolute top-0 left-0 min-w-5 h-5 px-1 rounded-br bg-black/70 text-white text-[11px] font-bold flex items-center justify-center">
-                          {i + 1}
-                        </span>
-                        {i === 0 && (
-                          <span className="absolute bottom-0 inset-x-0 bg-blue-600/90 text-white text-[10px] text-center">
-                            封面
-                          </span>
-                        )}
-                      </button>
-                      <div className="flex-1 min-w-0 space-y-1">
-                        <div className="flex gap-1">
+        {tab !== "publish" ? (
+          <>
+            <div className="flex flex-col gap-5 lg:gap-6 xl:grid xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:items-start">
+              {/* ================= 照片、基本資料、品相 ================= */}
+              <div className={`flex flex-col gap-5 lg:gap-6 min-w-0 ${infoCls}`}>
+                {needsFill && (
+                  <button type="button" onClick={() => onAiFill(false)} disabled={aiRunning} className={`${btnPrimary} w-full`}>
+                    {aiRunning ? statusText : "AI 看照片填寫"}
+                  </button>
+                )}
+
+                <Card title="照片" right={<span className="text-[13px] text-muted">照這個順序上架，第 1 張是封面</span>}>
+                  <ol className="flex gap-3 overflow-x-auto -mx-4 px-4 pb-1 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(136px,1fr))] sm:overflow-visible">
+                    {photos.map((p, i) => {
+                      const defect = p.role === "瑕疵";
+                      return (
+                        <li
+                          key={p.id}
+                          draggable
+                          onDragStart={(e) => {
+                            // 在輸入框裡拖曳是選字，不是排序
+                            if ((e.target as HTMLElement).closest("input,select")) return e.preventDefault();
+                            e.dataTransfer.effectAllowed = "move";
+                            e.dataTransfer.setData("text/plain", String(i));
+                            setDragFrom(i);
+                          }}
+                          onDragOver={(e) => dragFrom !== null && e.preventDefault()}
+                          onDrop={(e) => {
+                            if (dragFrom === null) return;
+                            e.preventDefault();
+                            move(dragFrom, i);
+                            setDragFrom(null);
+                          }}
+                          onDragEnd={() => setDragFrom(null)}
+                          className={`flex-none w-[148px] sm:w-auto min-w-0 flex flex-col gap-2 ${dragFrom === i ? "opacity-40" : ""}`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onZoom(p.id)}
+                            className="relative block aspect-square rounded-lg overflow-hidden bg-sunken sm:cursor-grab"
+                            aria-label={`放大第 ${i + 1} 張`}
+                            title="點一下放大，拖曳排序"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={p.previewUrl} alt={p.name} draggable={false} className="w-full h-full object-cover" />
+                            <span className="absolute left-2 top-2 flex items-center gap-1.5">
+                              <PhotoNumber n={i + 1} defect={defect} />
+                              {i === 0 && (
+                                <span className="h-5 px-1.5 rounded-[5px] bg-surface text-xs font-semibold flex items-center">封面</span>
+                              )}
+                            </span>
+                          </button>
                           <select
                             value={p.role ?? ""}
                             onChange={(e) => onPhoto(p.id, { role: e.target.value as PhotoRole })}
-                            className={`${inputCls} py-1 ${p.role ? "" : "text-neutral-400"}`}
-                            aria-label={`第 ${i + 1} 張照片拍的是`}
+                            className={`${inputCls} !px-2 ${defect ? "!text-flaw font-semibold" : p.role ? "" : "!text-muted"}`}
+                            aria-label={`第 ${i + 1} 張拍的是`}
                           >
                             <option value="" disabled>
                               這張拍的是…
@@ -500,564 +491,537 @@ export function ListingEditor({
                               </option>
                             ))}
                           </select>
-                        </div>
-                        <input
-                          className={`${inputCls} py-1`}
-                          value={p.note ?? ""}
-                          placeholder={p.role === "瑕疵" ? "瑕疵位置與狀況，例：左下角刮痕" : "補充說明（可空白）"}
-                          onChange={(e) => onPhoto(p.id, { note: e.target.value })}
-                        />
-                      </div>
-                      <div className="flex flex-col gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => move(i, i - 1)}
-                          disabled={i === 0}
-                          className="w-7 h-6 rounded text-xs hover:bg-neutral-200 dark:hover:bg-neutral-800 disabled:opacity-25"
-                          aria-label="往前"
-                        >
-                          ▲
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => move(i, i + 1)}
-                          disabled={i === photos.length - 1}
-                          className="w-7 h-6 rounded text-xs hover:bg-neutral-200 dark:hover:bg-neutral-800 disabled:opacity-25"
-                          aria-label="往後"
-                        >
-                          ▼
-                        </button>
-                        {i > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => move(i, 0)}
-                            className="w-7 h-6 rounded text-[10px] text-blue-600 hover:bg-neutral-200 dark:hover:bg-neutral-800"
-                            title="設為封面"
-                          >
-                            封面
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </Section>
+                          <input
+                            className={`${inputCls} !px-2`}
+                            value={p.note ?? ""}
+                            aria-label={`第 ${i + 1} 張說明`}
+                            placeholder={defect ? "例：左下角刮痕" : "補充說明"}
+                            onChange={(e) => onPhoto(p.id, { note: e.target.value })}
+                          />
+                          <div className="flex items-center justify-between -mt-1">
+                            <button type="button" onClick={() => move(i, i - 1)} disabled={i === 0} className="w-9 h-9 flex items-center justify-center text-muted disabled:opacity-25" aria-label={`第 ${i + 1} 張往前`}>
+                              <PrevIcon />
+                            </button>
+                            {i > 0 && (
+                              <button type="button" onClick={() => move(i, 0)} className="min-h-9 px-1 text-[13px] text-accent whitespace-nowrap">
+                                設為封面
+                              </button>
+                            )}
+                            <button type="button" onClick={() => move(i, i + 1)} disabled={i === photos.length - 1} className="w-9 h-9 flex items-center justify-center text-muted disabled:opacity-25" aria-label={`第 ${i + 1} 張往後`}>
+                              <NextIcon />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </Card>
 
-              <Section step="2" title="商品圖（放上重要資訊）">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-                  <div className="flex rounded-md border border-neutral-300 dark:border-neutral-700 overflow-hidden">
-                    {(
-                      [
-                        ["collage", "拼貼"],
-                        ["single", "單張"],
-                      ] as [ImageLayout, string][]
-                    ).map(([v, t]) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => changeImgOpts({ layout: v })}
-                        className={`px-3 py-1 ${
-                          imgOpts.layout === v
-                            ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
-                            : ""
-                        }`}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                  </div>
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={imgOpts.showPrice}
-                      onChange={(e) => changeImgOpts({ showPrice: e.target.checked })}
-                    />
-                    顯示價格
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    {ACCENTS.map((a) => (
-                      <button
-                        key={a.value}
-                        type="button"
-                        onClick={() => changeImgOpts({ accent: a.value })}
-                        className={`w-6 h-6 rounded-full ${
-                          imgOpts.accent === a.value ? "ring-2 ring-offset-2 ring-neutral-500 dark:ring-offset-neutral-950" : ""
-                        }`}
-                        style={{ background: a.value }}
-                        aria-label={`主色：${a.label}`}
-                        title={a.label}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <p className="text-xs text-neutral-500">
-                  圖上會放：封面照（拼貼時加上瑕疵、吊牌等特寫並標示第幾張）、品相、標題、品牌型號尺寸、附件與品相說明、售價。改左右的資料會自動更新。
-                </p>
-                <div className="aspect-square rounded-md overflow-hidden bg-neutral-100 dark:bg-neutral-900 flex items-center justify-center">
-                  {imgUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={imgUrl} alt="商品圖預覽" className="w-full h-full object-contain" />
-                  ) : (
-                    <span className="text-xs text-neutral-400">{imgErr ? `產生失敗：${imgErr}` : "產生中…"}</span>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={downloadImage}
-                  disabled={!imgUrl}
-                  className="w-full rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-sm font-medium disabled:opacity-50"
+                <Card
+                  title="基本資料"
+                  right={
+                    !needsFill && (
+                      <span className="flex -mr-2">
+                        <button type="button" onClick={() => onAiFill(false)} disabled={aiRunning} className={btnText} title="AI 看照片，只填空白欄位">
+                          AI 補空白
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onAiFill(true)}
+                          disabled={aiRunning}
+                          className={btnText}
+                          title="AI 重新判斷，覆蓋 AI 填過的欄位；你手動改過的欄位和照片標記會保留"
+                        >
+                          重新填寫
+                        </button>
+                      </span>
+                    )
+                  }
                 >
-                  ⬇️ 下載商品圖（1080×1080）
-                </button>
-              </Section>
-            </div>
-
-            {/* ================= 右欄：欄位 ================= */}
-            <div className="space-y-4">
-              <Section step="3" title="基本資料">
-                <label className="block">
-                  {label("上架標題", "title", `${listing.title.length} 字（建議 40 字內）`)}
-                  <input
-                    className={inputCls}
-                    value={listing.title}
-                    placeholder="品牌 + 型號/品名 + 規格 + 品相，例：大同電鍋 10人份 綠色 近全新"
-                    onChange={(e) => onField("title", e.target.value)}
-                  />
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  {text("name", "品名", { placeholder: "例：電鍋" })}
-                  <label className="block">
-                    {label("分類", "category")}
-                    <select
-                      className={inputCls}
-                      value={listing.category}
-                      onChange={(e) => onField("category", e.target.value)}
-                    >
-                      <option value="">請選擇</option>
-                      {CATEGORIES.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {text("brand", "品牌", { placeholder: "例：大同" })}
-                  {text("model", "型號／系列", { placeholder: "例：TAC-10L" })}
-                  {text("size", "尺寸／規格", { placeholder: "例：10人份、M、24吋" })}
-                  {text("color", "顏色")}
-                  {text("material", "材質")}
-                  {text("quantity", "數量", { numeric: true })}
-                </div>
-              </Section>
-
-              <Section step="4" title="品相">
-                <div className="flex flex-wrap gap-1.5">
-                  {CONDITIONS.map((c) => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      onClick={() => onField("condition", listing.condition === c.value ? "" : c.value)}
-                      title={c.hint}
-                      className={`rounded-full border px-3 py-1 text-sm ${
-                        listing.condition === c.value
-                          ? "bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900 dark:border-white"
-                          : "border-neutral-300 dark:border-neutral-700"
-                      }`}
-                    >
-                      {c.value}
-                    </button>
-                  ))}
-                  {aiTag("condition")}
-                </div>
-                {listing.condition && (
-                  <p className="text-xs text-neutral-500">
-                    {CONDITIONS.find((c) => c.value === listing.condition)?.hint}
-                  </p>
-                )}
-                <label className="block">
-                  {label("品相說明", "conditionNote")}
-                  <textarea
-                    className={`${inputCls} min-h-16`}
-                    value={listing.conditionNote}
-                    placeholder="使用痕跡、瑕疵位置，例：鍋蓋邊緣輕微刮痕，內鍋無損"
-                    onChange={(e) => onField("conditionNote", e.target.value)}
-                  />
-                </label>
-                <div className="text-xs rounded-md bg-neutral-50 dark:bg-neutral-900 px-2.5 py-2">
-                  <span className="font-medium">對照照片：</span>
-                  {defects.length > 0 ? (
-                    <span className="text-red-700 dark:text-red-400">瑕疵請見 {defects.join("、")}</span>
-                  ) : (
-                    <span className="text-neutral-500">沒有標記為「瑕疵」的照片（在左邊「照片與品相對照」標記）</span>
-                  )}
-                </div>
-                {text("accessories", "附件", { placeholder: "例：原廠盒、說明書、充電線" })}
-              </Section>
-
-              <Section step="5" title="價格與查價">
-                <div className="grid grid-cols-3 gap-3">
-                  {text("purchased", "購入時間", { placeholder: "例：2022 年" })}
-                  {text("originalPrice", "原價", { numeric: true, placeholder: "$", hint: "刊登顯示" })}
-                  <label className="block">
-                    {label("售價", "price")}
-                    <input
-                      className={`${inputCls} font-semibold ${listing.price ? "" : "border-amber-400"}`}
-                      value={listing.price}
-                      inputMode="numeric"
-                      placeholder="$"
-                      onChange={(e) => onField("price", e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                {/* 查到的參考價：每個價格都記年份／日期，才知道是不是舊資料 */}
-                <div className="rounded-md bg-neutral-50 dark:bg-neutral-900 p-3 space-y-2.5">
-                  <div className="text-xs font-medium">📌 查到的參考價（記下年份，才知道是不是舊價格）</div>
-                  <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-x-3 gap-y-2.5">
-                    {text("officialPrice", "官方原定價", { numeric: true, placeholder: "$", hint: "上市時的建議售價" })}
+                  <div className="flex flex-col gap-4">
                     <label className="block">
-                      {label("定價年份")}
+                      {label("上架標題", "title", `${listing.title.length} 字，建議 40 字內`)}
                       <input
                         className={inputCls}
-                        value={listing.officialPriceYear}
-                        inputMode="numeric"
-                        placeholder="例：2021"
-                        onChange={(e) => onField("officialPriceYear", e.target.value)}
+                        value={listing.title}
+                        placeholder="例：大同電鍋 10人份 綠色 近全新"
+                        onChange={(e) => onField("title", e.target.value)}
                       />
                     </label>
-                    <label className="block">
-                      {label("目前新品價", undefined, "現在通路賣多少")}
-                      <input
-                        className={`${inputCls} ${listing.discontinued ? "opacity-50" : ""}`}
-                        value={listing.newPrice}
-                        inputMode="numeric"
-                        placeholder={listing.discontinued ? "已停產" : "$"}
-                        onChange={(e) => onField("newPrice", e.target.value)}
-                      />
-                    </label>
-                    <label className="block">
-                      {label("查詢日期")}
-                      <input
-                        className={inputCls}
-                        type="date"
-                        value={listing.newPriceDate}
-                        onChange={(e) => onField("newPriceDate", e.target.value)}
-                      />
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-                    <label className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={listing.discontinued}
-                        onChange={(e) => onField("discontinued", e.target.checked)}
-                      />
-                      已停產（買不到全新品）
-                    </label>
-                    {(() => {
-                      const y = Number(listing.officialPriceYear);
-                      const age = y >= 1950 ? new Date().getFullYear() - y : NaN;
-                      return age >= 2 ? (
-                        <span className="text-amber-700 dark:text-amber-400">
-                          原定價是 {age} 年前的價格，買家可能會拿現在的新品價比較
-                        </span>
-                      ) : null;
-                    })()}
-                  </div>
-                  {(formatPrice(listing.officialPrice) || formatPrice(listing.newPrice)) && (
-                    <div className="flex flex-wrap gap-2 text-xs">
-                      <span className="text-neutral-500 self-center">刊登的「原價」要用：</span>
-                      {formatPrice(listing.officialPrice) && (
-                        <button
-                          type="button"
-                          onClick={() => onField("originalPrice", listing.officialPrice)}
-                          className={`rounded border px-2 py-0.5 ${
-                            listing.originalPrice === listing.officialPrice
-                              ? "bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900"
-                              : "border-neutral-300 dark:border-neutral-700"
-                          }`}
-                        >
-                          官方原定價 {formatPrice(listing.officialPrice)}
-                          {listing.officialPriceYear && `（${listing.officialPriceYear}）`}
-                        </button>
-                      )}
-                      {formatPrice(listing.newPrice) && (
-                        <button
-                          type="button"
-                          onClick={() => onField("originalPrice", listing.newPrice)}
-                          className={`rounded border px-2 py-0.5 ${
-                            listing.originalPrice === listing.newPrice
-                              ? "bg-neutral-900 text-white border-neutral-900 dark:bg-white dark:text-neutral-900"
-                              : "border-neutral-300 dark:border-neutral-700"
-                          }`}
-                        >
-                          目前新品價 {formatPrice(listing.newPrice)}
-                        </button>
-                      )}
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:gap-x-4">
+                      {text("name", "品名", { placeholder: "例：電鍋" })}
+                      <label className="block min-w-0">
+                        {label("分類", "category")}
+                        <select className={inputCls} value={listing.category} onChange={(e) => onField("category", e.target.value)}>
+                          <option value="">請選擇</option>
+                          {CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {text("brand", "品牌", { placeholder: "例：大同" })}
+                      {text("model", "型號／系列", { placeholder: "例：TAC-10L" })}
+                      {text("size", "尺寸／規格", { placeholder: "例：10人份、M" })}
+                      {text("color", "顏色")}
+                      {text("material", "材質")}
+                      {text("quantity", "數量", { numeric: true })}
                     </div>
-                  )}
-                </div>
-
-                <div className="rounded-md border border-dashed border-neutral-300 dark:border-neutral-700 p-3 space-y-2">
-                  <div className="text-xs font-medium">🔍 到各平台搜尋行情（開新分頁）</div>
-                  <div className="flex gap-2 items-center">
-                    <input
-                      className={inputCls}
-                      value={query ?? defaultQuery}
-                      placeholder="搜尋字：品牌 + 型號／品名"
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                    <label className="flex items-center gap-1 text-xs whitespace-nowrap">
-                      <input type="checkbox" checked={addUsed} onChange={(e) => setAddUsed(e.target.checked)} />
-                      加「二手」
-                    </label>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {PLATFORMS.map((p) => {
-                      const qq = addUsed && p.kind !== "new" ? `${q} 二手` : q;
+                </Card>
+
+                <Card title="品相" right={aiFilled("condition") && <span className="text-[13px] text-muted" title="AI 填的，請確認">AI</span>}>
+                  <div className="flex flex-wrap gap-2">
+                    {CONDITIONS.map((c) => {
+                      const on = listing.condition === c.value;
                       return (
-                        <a
-                          key={p.id}
-                          href={q ? p.url(qq) : undefined}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-disabled={!q}
-                          className={`rounded-md px-2.5 py-1 text-xs font-medium border ${
-                            p.kind === "new"
-                              ? "border-sky-300 text-sky-700 dark:border-sky-800 dark:text-sky-300"
-                              : p.kind === "web"
-                              ? "border-neutral-300 dark:border-neutral-700"
-                              : "border-orange-300 text-orange-700 dark:border-orange-800 dark:text-orange-300"
-                          } ${q ? "hover:bg-neutral-50 dark:hover:bg-neutral-900" : "pointer-events-none opacity-40"}`}
+                        <button
+                          key={c.value}
+                          type="button"
+                          onClick={() => onField("condition", on ? "" : c.value)}
+                          aria-pressed={on}
+                          title={c.hint}
+                          className={`min-h-11 px-3.5 rounded-lg border text-[15px] ${
+                            on ? "bg-ink text-on-ink border-ink font-medium" : "bg-surface border-edge"
+                          }`}
                         >
-                          {p.label} ↗
-                        </a>
+                          {c.value}
+                        </button>
                       );
                     })}
                   </div>
-                  <p className="text-[11px] text-neutral-500">
-                    橘色是二手行情、藍色是新品價（不加「二手」）。各找 5 個最像的，把價格記在下面。
+                  <p className="mt-2 mb-4 text-sm text-muted">
+                    {CONDITIONS.find((c) => c.value === listing.condition)?.hint ?? "選一個最接近的狀況"}
                   </p>
-
-                  <button
-                    type="button"
-                    onClick={askAiPrice}
-                    disabled={!q || aiPriceBusy}
-                    className="w-full rounded-md bg-amber-500 text-white px-3 py-2 text-sm font-semibold disabled:opacity-50 hover:bg-amber-600"
-                  >
-                    {aiPriceBusy ? "AI 搜尋行情中…（約 10–20 秒）" : "🤖 AI 上網查行情"}
-                  </button>
-                  {aiPriceErr && <p className="text-xs text-red-600">查行情失敗：{aiPriceErr}</p>}
-                  {aiPrice && (
-                    <div className="rounded-md bg-amber-50 dark:bg-amber-950/30 p-2.5 space-y-1.5 text-sm">
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-                        <span>
-                          官方原定價：
-                          <b>{aiPrice.officialPrice ? `$${aiPrice.officialPrice}` : "查不到"}</b>
-                          {aiPrice.officialPriceYear && `（${aiPrice.officialPriceYear} 年）`}
-                        </span>
-                        <span>
-                          目前新品價：
-                          <b>{aiPrice.newPrice ? `$${aiPrice.newPrice}` : aiPrice.discontinued ? "已停產" : "查不到"}</b>
-                        </span>
-                        {(aiPrice.low || aiPrice.high) && (
-                          <span>
-                            二手：<b>{aiPrice.low ? `$${aiPrice.low}` : "?"}–{aiPrice.high ? `$${aiPrice.high}` : "?"}</b>
-                          </span>
-                        )}
-                        {aiPrice.suggested && (
-                          <span>
-                            建議上架：<b className="text-amber-700 dark:text-amber-300">${aiPrice.suggested}</b>
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs leading-relaxed">{aiPrice.summary}</p>
-                      {aiPrice.sources.length > 0 && (
-                        <ul className="text-[11px] space-y-0.5">
-                          {aiPrice.sources.map((s) => (
-                            <li key={s.uri} className="truncate">
-                              <a href={s.uri} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">
-                                {s.title || s.uri}
-                              </a>
+                  <label className="block">
+                    {label("品相說明", "conditionNote")}
+                    <textarea
+                      className={`${inputCls} block min-h-[72px]`}
+                      value={listing.conditionNote}
+                      placeholder="例：鍋蓋邊緣輕微刮痕，內鍋無損"
+                      onChange={(e) => onField("conditionNote", e.target.value)}
+                    />
+                  </label>
+                  {photos.some((p) => p.role === "瑕疵") && (
+                    <ul className="mt-2.5 space-y-1 text-sm text-flaw">
+                      {photos.map(
+                        (p, i) =>
+                          p.role === "瑕疵" && (
+                            <li key={p.id} className="flex items-center gap-1.5">
+                              瑕疵請見第
+                              <PhotoNumber n={i + 1} defect />
+                              張{p.note?.trim() ? `，${p.note.trim()}` : ""}
                             </li>
-                          ))}
-                        </ul>
+                          )
                       )}
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {aiPrice.suggested && (
-                          <button
-                            type="button"
-                            onClick={() => onField("price", String(aiPrice.suggested))}
-                            className="rounded bg-amber-600 text-white px-2 py-1 text-xs"
-                          >
-                            套用建議價 ${aiPrice.suggested}
-                          </button>
-                        )}
-                        {(aiPrice.officialPrice || aiPrice.newPrice || aiPrice.discontinued) && (
-                          <button
-                            type="button"
-                            onClick={applyAiRefs}
-                            className="rounded border border-amber-400 px-2 py-1 text-xs"
-                          >
-                            填入參考價（原定價＋年份、新品價＋日期）
-                          </button>
-                        )}
+                    </ul>
+                  )}
+                  <div className="mt-4">{text("accessories", "附件", { placeholder: "例：原廠盒、說明書、充電線" })}</div>
+                </Card>
+              </div>
+
+              {/* ================= 價格、交易方式 ================= */}
+              <div className="contents xl:flex xl:flex-col xl:gap-6 xl:min-w-0">
+                <div className={`flex flex-col gap-5 lg:gap-6 min-w-0 ${priceCls}`}>
+                  <section className={cardCls}>
+                    <label className="block">
+                      <span className="text-[17px] font-semibold">售價</span>
+                      <span className="mt-1 mb-3.5 flex items-baseline gap-1.5 border-b-2 border-ink text-4xl font-semibold">
+                        <span aria-hidden>$</span>
+                        <input
+                          className="w-full min-w-0 bg-transparent py-1 outline-none placeholder:text-muted/60 tabular-nums"
+                          value={listing.price}
+                          inputMode="numeric"
+                          placeholder="0"
+                          onChange={(e) => onField("price", e.target.value)}
+                        />
+                      </span>
+                    </label>
+                    {stats && (
+                      <>
+                        <PricePlot prices={refPrices} />
                         <button
                           type="button"
-                          onClick={saveAiPriceNote}
-                          className="rounded border border-amber-400 px-2 py-1 text-xs"
+                          onClick={() => onField("price", String(stats.suggested))}
+                          disabled={listing.price === String(stats.suggested)}
+                          className={`${btnPrimary} w-full mt-3`}
                         >
-                          存到查價筆記
+                          {listing.price === String(stats.suggested) ? "已套用" : "套用"} {formatPrice(String(stats.suggested))}
                         </button>
-                      </div>
-                      <p className="text-[10px] text-neutral-500">
-                        {aiPrice.checkedAt} 查詢。AI 整理的行情僅供參考，請點來源或上面的平台按鈕確認。
-                      </p>
+                      </>
+                    )}
+                    <div className="mt-5 grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
+                      <label className="block min-w-0">
+                        {label("查到的二手價")}
+                        <input
+                          className={inputCls}
+                          value={listing.priceRefs}
+                          placeholder="例：600 750 800"
+                          onChange={(e) => {
+                            onField("priceRefs", e.target.value);
+                            if (!listing.priceRefsDate && e.target.value.trim()) onField("priceRefsDate", today());
+                          }}
+                        />
+                      </label>
+                      <label className="block min-w-0">
+                        {label("查詢日期")}
+                        <input
+                          className={`${inputCls} !px-2`}
+                          type="date"
+                          value={listing.priceRefsDate}
+                          onChange={(e) => onField("priceRefsDate", e.target.value)}
+                        />
+                      </label>
                     </div>
-                  )}
+                  </section>
+
+                  <Card title="查行情">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <input
+                        className={`${inputCls} !w-auto flex-1 basis-40`}
+                        value={query ?? defaultQuery}
+                        aria-label="搜尋字"
+                        placeholder="品牌 + 型號／品名"
+                        onChange={(e) => setQuery(e.target.value)}
+                      />
+                      <label className={checkRow} title="只加在二手平台">
+                        <input type="checkbox" checked={addUsed} onChange={(e) => setAddUsed(e.target.checked)} />
+                        加「二手」
+                      </label>
+                    </div>
+                    <div className="mt-1.5">
+                      {(
+                        [
+                          ["二手", (k: string) => k === "used"],
+                          ["新品", (k: string) => k !== "used"],
+                        ] as const
+                      ).map(([group, match]) => (
+                        <div key={group} className="flex gap-3 text-sm">
+                          <span className="flex-none self-start min-h-11 flex items-center text-[13px] text-muted">{group}</span>
+                          <div className="flex flex-wrap gap-x-3.5">
+                            {PLATFORMS.filter((p) => match(p.kind)).map((p) => (
+                              <a
+                                key={p.id}
+                                href={q ? p.url(addUsed && p.kind !== "new" ? `${q} 二手` : q) : undefined}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-disabled={!q}
+                                className={`inline-flex items-center gap-0.5 min-h-11 text-accent underline underline-offset-2 ${q ? "" : "opacity-40"}`}
+                              >
+                                {p.label.replace("（新品）", "")}
+                                <OutIcon size={14} />
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <button type="button" onClick={askAiPrice} disabled={!q || aiPriceBusy} className={`${btnSecondary} w-full mt-1.5`}>
+                      {aiPriceBusy ? "AI 查詢中，約 10–20 秒…" : "AI 上網查行情"}
+                    </button>
+                    {aiPriceErr && <p className="mt-2 text-sm text-flaw">查行情失敗：{aiPriceErr}</p>}
+                    {aiPrice && (
+                      <div className="mt-4 pt-4 border-t border-line space-y-3 text-sm">
+                        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular-nums">
+                          <dt className="text-muted">官方原定價</dt>
+                          <dd className="font-semibold">
+                            {aiPrice.officialPrice ? formatPrice(String(aiPrice.officialPrice)) : "查不到"}
+                            {aiPrice.officialPriceYear && `（${aiPrice.officialPriceYear} 年）`}
+                          </dd>
+                          <dt className="text-muted">目前新品價</dt>
+                          <dd className="font-semibold">
+                            {aiPrice.newPrice ? formatPrice(String(aiPrice.newPrice)) : aiPrice.discontinued ? "已停產" : "查不到"}
+                          </dd>
+                          {(aiPrice.low || aiPrice.high) && (
+                            <>
+                              <dt className="text-muted">二手行情</dt>
+                              <dd className="font-semibold">
+                                {aiPrice.low ? formatPrice(String(aiPrice.low)) : "?"}–{aiPrice.high ? formatPrice(String(aiPrice.high)) : "?"}
+                              </dd>
+                            </>
+                          )}
+                        </dl>
+                        <p className="leading-relaxed">{aiPrice.summary}</p>
+                        {aiPrice.sources.length > 0 && (
+                          <ul className="space-y-1">
+                            {aiPrice.sources.map((s) => (
+                              <li key={s.uri} className="truncate">
+                                <a href={s.uri} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
+                                  {s.title || s.uri}
+                                </a>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          {aiPrice.suggested && (
+                            <button type="button" onClick={() => onField("price", String(aiPrice.suggested))} className={`${btnSecondary} !text-sm`}>
+                              套用建議價 {formatPrice(String(aiPrice.suggested))}
+                            </button>
+                          )}
+                          {(aiPrice.officialPrice || aiPrice.newPrice || aiPrice.discontinued) && (
+                            <button type="button" onClick={applyAiRefs} className={`${btnSecondary} !text-sm`} title="原定價＋年份、新品價＋日期">
+                              填入參考價
+                            </button>
+                          )}
+                          <button type="button" onClick={saveAiPriceNote} className={`${btnSecondary} !text-sm`}>
+                            存到查價筆記
+                          </button>
+                        </div>
+                        <p className="text-[13px] text-muted">{aiPrice.checkedAt} 查詢，僅供參考，請點來源確認。</p>
+                      </div>
+                    )}
+                    <label className="block mt-4">
+                      {label("查價筆記")}
+                      <textarea
+                        className={`${inputCls} block min-h-[72px]`}
+                        value={listing.priceNote}
+                        placeholder="例：蝦皮同款含盒 $800 左右"
+                        onChange={(e) => onField("priceNote", e.target.value)}
+                      />
+                    </label>
+                  </Card>
+
+                  <Card title="參考價">
+                    <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-x-3 gap-y-4">
+                      {text("officialPrice", "官方原定價", { numeric: true, placeholder: "$" })}
+                      {text("officialPriceYear", "定價年份", { numeric: true, placeholder: "例：2021" })}
+                      {text("newPrice", "目前新品價", { numeric: true, placeholder: listing.discontinued ? "已停產" : "$" })}
+                      <label className="block min-w-0">
+                        {label("查詢日期")}
+                        <input
+                          className={`${inputCls} !px-2`}
+                          type="date"
+                          value={listing.newPriceDate}
+                          onChange={(e) => onField("newPriceDate", e.target.value)}
+                        />
+                      </label>
+                    </div>
+                    <label className={`${checkRow} mt-1`}>
+                      <input type="checkbox" checked={listing.discontinued} onChange={(e) => onField("discontinued", e.target.checked)} />
+                      已停產，買不到新品
+                    </label>
+                    {priceAge >= 2 && (
+                      <p className="text-[13px] text-flaw">原定價是 {priceAge} 年前的價格，買家可能會拿新品價比較</p>
+                    )}
+                    <div className="mt-4 pt-4 border-t border-line grid grid-cols-2 gap-3">
+                      {text("originalPrice", "刊登的原價", { numeric: true, placeholder: "$" })}
+                      {text("purchased", "購入時間", { placeholder: "例：2022 年" })}
+                    </div>
+                    {(formatPrice(listing.officialPrice) || formatPrice(listing.newPrice)) && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {(
+                          [
+                            ["用官方原定價", listing.officialPrice],
+                            ["用目前新品價", listing.newPrice],
+                          ] as const
+                        ).map(
+                          ([t, v]) =>
+                            formatPrice(v) && (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => onField("originalPrice", v)}
+                                aria-pressed={listing.originalPrice === v}
+                                className={`${btnSecondary} !text-sm ${listing.originalPrice === v ? "!border-ink" : ""}`}
+                              >
+                                {t} {formatPrice(v)}
+                              </button>
+                            )
+                        )}
+                      </div>
+                    )}
+                  </Card>
                 </div>
 
-                <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
-                  <label className="block">
-                    {label("查到的二手價", "priceRefs", "空格或逗號分隔")}
-                    <input
-                      className={inputCls}
-                      value={listing.priceRefs}
-                      placeholder="例：600 750 800 650 1200"
-                      onChange={(e) => {
-                        onField("priceRefs", e.target.value);
-                        if (!listing.priceRefsDate && e.target.value.trim()) onField("priceRefsDate", today());
-                      }}
-                    />
-                  </label>
-                  <label className="block">
-                    {label("查詢日期")}
-                    <input
-                      className={inputCls}
-                      type="date"
-                      value={listing.priceRefsDate}
-                      onChange={(e) => onField("priceRefsDate", e.target.value)}
-                    />
-                  </label>
-                </div>
-                {stats && (
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs rounded-md bg-neutral-50 dark:bg-neutral-900 px-2.5 py-2">
-                    <span>{stats.count} 筆 · ${stats.min}–${stats.max}</span>
-                    <span>
-                      中間價{stats.count >= 3 ? "（去掉最貴）" : ""}：<b>${Math.round(stats.median)}</b>
-                    </span>
-                    <span>
-                      建議（+10% 留殺價空間）：<b className="text-emerald-700 dark:text-emerald-400">${stats.suggested}</b>
-                    </span>
+                <div className={`flex flex-col min-w-0 ${infoCls}`}>
+                  <Card title="交易方式">
+                    <div className="grid grid-cols-2 -mt-1">
+                      {SHIPPING_OPTIONS.map((s) => (
+                        <label key={s} className={checkRow}>
+                          <input
+                            type="checkbox"
+                            checked={listing.shipping.includes(s)}
+                            onChange={(e) =>
+                              onField(
+                                "shipping",
+                                e.target.checked
+                                  ? SHIPPING_OPTIONS.filter((o) => o === s || listing.shipping.includes(o))
+                                  : listing.shipping.filter((o) => o !== s)
+                              )
+                            }
+                          />
+                          {s}
+                        </label>
+                      ))}
+                    </div>
+                    {listing.shipping.includes("面交") && (
+                      <div className="mt-2">{text("meetup", "面交地點", { placeholder: "例：捷運古亭站、平日晚上" })}</div>
+                    )}
                     <button
                       type="button"
-                      onClick={() => onField("price", String(stats.suggested))}
-                      className="rounded bg-emerald-600 text-white px-2 py-0.5"
+                      onClick={() => {
+                        saveSellerDefaults(listing);
+                        setSavedDefault(true);
+                        setTimeout(() => setSavedDefault(false), 1500);
+                      }}
+                      className={`${btnText} !text-accent -ml-2 mt-1 -mb-2`}
+                      title="之後新的商品會帶入這組交易方式與面交地點"
                     >
-                      套用為售價
+                      {savedDefault ? "已記住，新商品會自動帶入" : "記住為預設"}
                     </button>
-                  </div>
-                )}
-                <label className="block">
-                  {label("查價筆記", "priceNote")}
-                  <textarea
-                    className={`${inputCls} min-h-14 text-xs`}
-                    value={listing.priceNote}
-                    placeholder="例：蝦皮同款含盒 $800 左右；新品 $2,490"
-                    onChange={(e) => onField("priceNote", e.target.value)}
-                  />
-                </label>
-              </Section>
+                  </Card>
+                </div>
+              </div>
+            </div>
 
-              <Section step="6" title="交易方式">
-                <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
-                  {SHIPPING_OPTIONS.map((s) => (
-                    <label key={s} className="flex items-center gap-1.5">
-                      <input
-                        type="checkbox"
-                        checked={listing.shipping.includes(s)}
-                        onChange={(e) =>
-                          onField(
-                            "shipping",
-                            e.target.checked
-                              ? SHIPPING_OPTIONS.filter((o) => o === s || listing.shipping.includes(o))
-                              : listing.shipping.filter((o) => o !== s)
-                          )
-                        }
-                      />
-                      {s}
-                    </label>
+            <div className={`flex flex-col ${infoCls}`}>
+              <Card title="描述與標籤">
+                <div className="flex flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:gap-6">
+                  <label className="block">
+                    {label("商品描述", "description")}
+                    <textarea
+                      className={`${inputCls} block min-h-28`}
+                      value={listing.description}
+                      placeholder="特色、使用狀況、適合誰"
+                      onChange={(e) => onField("description", e.target.value)}
+                    />
+                  </label>
+                  <label className="block">
+                    {label("標籤", "hashtags", "空格分隔")}
+                    <input
+                      className={inputCls}
+                      value={tagText}
+                      placeholder="#大同電鍋 #二手家電"
+                      onChange={(e) => setTagDraft(e.target.value)}
+                      onBlur={commitTags}
+                    />
+                  </label>
+                </div>
+              </Card>
+            </div>
+          </>
+        ) : (
+          /* ================= 上架 ================= */
+          <div className="flex flex-col gap-5 lg:gap-8 xl:grid xl:grid-cols-2 xl:items-start">
+            <section className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-[17px] font-semibold">商品圖</h2>
+                <button type="button" onClick={downloadImage} disabled={!imgUrl} className={`${btnText} -mr-2`}>
+                  <DownloadIcon /> 下載 1080×1080
+                </button>
+              </div>
+              <div className="aspect-square w-full max-w-[640px] border border-line bg-surface flex items-center justify-center overflow-hidden">
+                {imgUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={imgUrl} alt="商品圖預覽" className="w-full h-full object-contain" />
+                ) : (
+                  <span className="text-sm text-muted">{imgErr ? `產生失敗：${imgErr}` : "產生中…"}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                <div role="group" aria-label="版型" className="flex gap-1 p-[3px] rounded-[9px] bg-sunken">
+                  {(
+                    [
+                      ["collage", "拼貼"],
+                      ["single", "單張"],
+                    ] as [ImageLayout, string][]
+                  ).map(([v, t]) => (
+                    <span key={v}>{segBtn(imgOpts.layout === v, () => changeImgOpts({ layout: v }), t)}</span>
                   ))}
                 </div>
-                {listing.shipping.includes("面交") && text("meetup", "面交地點", { placeholder: "例：捷運古亭站、平日晚上" })}
-                <button
-                  type="button"
-                  onClick={() => saveSellerDefaults(listing)}
-                  className="text-xs text-blue-600 underline"
-                  title="之後新的商品會預設帶入這組交易方式與面交地點"
-                >
-                  記住為預設（新商品自動帶入）
-                </button>
-              </Section>
-
-              <Section step="7" title="描述與標籤">
-                <label className="block">
-                  {label("商品描述", "description")}
-                  <textarea
-                    className={`${inputCls} min-h-24`}
-                    value={listing.description}
-                    placeholder="特色、使用狀況、適合誰"
-                    onChange={(e) => onField("description", e.target.value)}
-                  />
+                <label className={checkRow}>
+                  <input type="checkbox" checked={imgOpts.showPrice} onChange={(e) => changeImgOpts({ showPrice: e.target.checked })} />
+                  顯示價格
                 </label>
-                <label className="block">
-                  {label("標籤 hashtag", "hashtags", "空格分隔")}
-                  <input
-                    className={inputCls}
-                    value={tagText}
-                    placeholder="#大同電鍋 #二手家電"
-                    onChange={(e) => setTagDraft(e.target.value)}
-                    onBlur={commitTags}
-                  />
-                </label>
-              </Section>
-
-              <Section step="8" title="上架">
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => copy("title", listing.title)}
-                    disabled={!listing.title.trim()}
-                    className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-sm disabled:opacity-50"
-                  >
-                    {copied === "title" ? "✓ 已複製" : "📋 複製標題"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => copy("text", fullText)}
-                    className="rounded-md border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-sm"
-                  >
-                    {copied === "text" ? "✓ 已複製" : "📋 複製描述全文"}
-                  </button>
+                <div className="flex -ml-2.5">
+                  {ACCENTS.map((a) => (
+                    <button
+                      key={a.value}
+                      type="button"
+                      onClick={() => changeImgOpts({ accent: a.value })}
+                      aria-pressed={imgOpts.accent === a.value}
+                      aria-label={`主色 ${a.label}`}
+                      className="w-11 h-11 flex items-center justify-center"
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-full border border-edge ${
+                          imgOpts.accent === a.value ? "ring-2 ring-offset-2 ring-ink ring-offset-ground" : ""
+                        }`}
+                        style={{ background: a.value }}
+                      />
+                    </button>
+                  ))}
                 </div>
+              </div>
+            </section>
+
+            <div className="flex flex-col gap-5 min-w-0">
+              <section className={cardCls}>
+                <button type="button" onClick={downloadPackage} disabled={zipping} className={`${btnPrimary} w-full min-h-[52px]`}>
+                  <DownloadIcon /> {zipping ? "打包中…" : "下載上架包"}
+                </button>
+                <ul className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-1 text-sm text-muted">
+                  <li>00_商品圖.jpg</li>
+                  {photos.map((p, i) => (
+                    <li key={p.id} className={`truncate ${p.role === "瑕疵" ? "text-flaw" : ""}`}>
+                      {photoFileName(p, i + 1)}
+                    </li>
+                  ))}
+                  <li>上架資料.txt</li>
+                </ul>
+              </section>
+              <section className={`${cardCls} flex flex-wrap items-center gap-3`}>
+                <p className={`flex-1 basis-44 font-semibold break-words ${listing.title.trim() ? "" : "text-muted"}`}>
+                  {listing.title.trim() || "還沒有標題"}
+                </p>
                 <button
                   type="button"
-                  onClick={downloadPackage}
-                  disabled={zipping}
-                  className="w-full rounded-md bg-emerald-600 text-white px-3 py-2.5 text-sm font-semibold disabled:opacity-50 hover:bg-emerald-700"
+                  onClick={() => copy("title", listing.title)}
+                  disabled={!listing.title.trim()}
+                  className={`${btnSecondary} !hidden lg:!inline-flex min-w-32`}
                 >
-                  {zipping ? "打包中…" : "📦 下載上架包（商品圖 + 依序命名的照片 + 上架資料.txt）"}
+                  <CopyIcon /> {copied === "title" ? "已複製" : "複製標題"}
                 </button>
-                <details className="text-xs">
-                  <summary className="cursor-pointer text-neutral-500">預覽描述全文</summary>
-                  <pre className="mt-2 whitespace-pre-wrap rounded-md bg-neutral-50 dark:bg-neutral-900 p-2.5 font-sans leading-relaxed">
-                    {fullText || "（還沒有內容）"}
-                  </pre>
-                </details>
-              </Section>
+              </section>
+              <Card
+                title="描述全文"
+                right={
+                  <button type="button" onClick={() => copy("text", fullText)} disabled={!fullText.trim()} className={`${btnSecondary} !hidden lg:!inline-flex min-w-40`}>
+                    <CopyIcon /> {copied === "text" ? "已複製" : "複製描述全文"}
+                  </button>
+                }
+              >
+                <p className="whitespace-pre-wrap break-words text-[15px] lg:text-sm leading-relaxed">{fullText || "還沒有內容"}</p>
+              </Card>
             </div>
           </div>
-        </div>
+        )}
+      </div>
+
+      {/* 手機底部：下一步 */}
+      <div className="lg:hidden fixed z-30 bottom-0 inset-x-0 bg-surface border-t border-line px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] flex gap-2.5">
+        {tab === "info" && (
+          <button type="button" onClick={() => changeTab("price")} className={`${btnPrimary} flex-1`}>
+            下一步：定價
+          </button>
+        )}
+        {tab === "price" && (
+          <button type="button" onClick={() => changeTab("publish")} className={`${btnPrimary} flex-1`}>
+            下一步：上架
+          </button>
+        )}
+        {tab === "publish" && (
+          <>
+            <button type="button" onClick={() => copy("title", listing.title)} disabled={!listing.title.trim()} className={`${btnSecondary} flex-1 !px-2`}>
+              {copied === "title" ? "已複製" : "複製標題"}
+            </button>
+            <button type="button" onClick={() => copy("text", fullText)} disabled={!fullText.trim()} className={`${btnPrimary} flex-[1.4] !px-2`}>
+              <CopyIcon /> {copied === "text" ? "已複製" : "複製描述全文"}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

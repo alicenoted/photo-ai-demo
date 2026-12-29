@@ -42,6 +42,9 @@ import { SyncPanel } from "./components/SyncPanel";
 import { syncKeyEnabled, useSync } from "./useSync";
 import { PhotoTile } from "./components/PhotoTile";
 import { ProductCard } from "./components/ProductCard";
+import { ProductList, productTitle } from "./components/ProductList";
+import { CameraIcon, FolderIcon, GridIcon, ImageIcon, ListIcon, NextIcon } from "./components/icons";
+import { btnPrimary, btnSecondary, btnText, checkRow } from "./components/ui";
 
 /** AI 分組：每張縮成 512px 送出，夠判斷外觀又省流量 */
 const GROUP_DIM = 512;
@@ -114,7 +117,8 @@ export default function Home() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [importNote, setImportNote] = useState<string | null>(null);
-  const [copiedAt, setCopiedAt] = useState(0);
+  /** 上方（手機在下方）的兩個分頁 */
+  const [view, setView] = useState<"photos" | "products">("photos");
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -662,6 +666,7 @@ export default function Home() {
       prev.map((p) => (p.id === productId && !p.listing ? { ...p, listing: newListing(p) } : p))
     );
     setEditingId(productId);
+    setView("products");
   }, []);
 
   // ---------- 階段 3：AI 填上架資料 ----------
@@ -792,14 +797,7 @@ export default function Home() {
 
   // ---------- 複製清單 ----------
 
-  const recognizedProducts = products.filter(
-    (p) => p.infoStatus === "done" && p.info
-  );
-  const checkedCount = recognizedProducts.filter((p) =>
-    checkedProducts.has(p.id)
-  ).length;
-  const allChecked =
-    recognizedProducts.length > 0 && checkedCount === recognizedProducts.length;
+  const namedProducts = products.filter(productTitle);
 
   const toggleChecked = useCallback((id: string) => {
     setCheckedProducts((prev) => {
@@ -810,267 +808,244 @@ export default function Home() {
     });
   }, []);
 
-  const toggleAllChecked = useCallback(() => {
-    setCheckedProducts(
-      allChecked ? new Set() : new Set(recognizedProducts.map((p) => p.id))
-    );
-  }, [allChecked, recognizedProducts]);
+  const toggleAllChecked = () => {
+    const allOn = namedProducts.every((p) => checkedProducts.has(p.id));
+    setCheckedProducts(allOn ? new Set() : new Set(namedProducts.map((p) => p.id)));
+  };
 
-  const copyChecked = useCallback(async () => {
-    const lines = recognizedProducts
+  const copyChecked = async () => {
+    const text = namedProducts
       .filter((p) => checkedProducts.has(p.id))
       .map((p) => {
         const price = formatPrice(p.listing?.price ?? "");
         const title = p.listing?.title.trim();
-        const brand = p.info!.brand?.trim();
-        const name = title || (brand ? `${p.info!.name}（${brand}）` : p.info!.name);
+        const brand = (p.listing?.brand || p.info?.brand || "").trim();
+        const name = title || (brand ? `${productTitle(p)}（${brand}）` : productTitle(p));
         return price ? `${name} ${price}` : name;
-      });
-    if (lines.length === 0) return;
-    const text = lines.join("\n");
+      })
+      .join("\n");
+    if (!text) return false;
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedAt(Date.now());
+      return true;
     } catch {
       window.prompt("無法自動複製，請手動複製以下內容：", text);
+      return false;
     }
-  }, [recognizedProducts, checkedProducts]);
-
-  const justCopied = copiedAt > 0 && Date.now() - copiedAt < 2000;
+  };
 
   // ---------- 放大檢視 ----------
 
   const zoomPhoto = zoomId ? photoById.get(zoomId) : undefined;
   useEffect(() => {
-    if (!zoomId && !editingId) return;
-    // Esc：先關放大圖，再關上架資料
+    if (!zoomId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (zoomId) setZoomId(null);
-      else setEditingId(null);
+      if (e.key === "Escape") setZoomId(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [zoomId, editingId]);
+  }, [zoomId]);
 
-  const editingIndex = editingId ? products.findIndex((p) => p.id === editingId) : -1;
-  const editingProduct = editingIndex >= 0 ? products[editingIndex] : undefined;
+  // ---------- 目前編輯的商品 ----------
+
+  const opened = products.find((p) => p.id === editingId);
+  /** 電腦版右邊一定有一件商品；手機版點了才打開 */
+  const current = opened ?? products[0];
+  const currentIndex = current ? products.indexOf(current) : -1;
+
+  const changeView = (v: "photos" | "products") => {
+    setView(v);
+    setEditingId(null);
+    window.scrollTo(0, 0);
+  };
+  useEffect(() => {
+    if (view === "products") window.scrollTo(0, 0);
+  }, [editingId, view]);
 
   const selectedCount = selectedPhotos.size;
   const anyRunning = products.some(
     (p) => p.infoStatus === "running" || p.priceStatus === "running"
   );
   const busy = grouping || recognizing || anyRunning;
-  /** 未分類和商品都有東西時，寬螢幕左右並排（左：未分類，右：商品） */
-  const split = pool.length > 0 && products.length > 0;
+  const photosView = view === "photos";
+  const selecting = photosView && selectedCount > 0;
+  /** 手機版打開某件商品時，頁首和分頁列讓位給商品自己的 */
+  const mobileEditing = !photosView && !!opened;
+
+  const navItem = (v: "photos" | "products", label: string) => (
+    <button
+      type="button"
+      onClick={() => changeView(v)}
+      aria-current={view === v ? "page" : undefined}
+      className={`min-h-16 px-1 pt-[3px] border-b-3 ${
+        view === v ? "border-ink font-semibold" : "border-transparent text-muted font-medium hover:text-ink"
+      }`}
+    >
+      {label}
+    </button>
+  );
 
   return (
-    <main
-      className={`mx-auto px-4 py-6 sm:py-10 pb-32 ${split ? "max-w-3xl md:max-w-6xl" : "max-w-3xl"}`}
-    >
-      <header className="mb-6">
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-          二手商品照片整理
-        </h1>
-        <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-          匯入照片 → 把同一件商品的多張照片分成一組（手動勾選或 AI 自動配對）→ AI 看照片填上架資料、標記每張照片 → 查行情定價、產生商品圖 → 複製文字、下載上架包。
-        </p>
-        <p className="mt-1 text-xs text-neutral-500">
-          照片、分組與上架資料會自動保存在這台裝置，重新整理或關掉再開都能接著做；按「全部清除」才會刪除。開啟跨裝置同步後，手機和電腦會看到同一份。
-        </p>
-        <div className="mt-3">
-          <SyncPanel
-            enabled={sync.enabled}
-            status={sync.status}
-            onEnable={sync.enable}
-            onDisable={sync.disable}
-            onSyncNow={sync.syncNow}
-          />
+    <div className="min-h-dvh">
+      <header className={`bg-surface border-b border-line ${mobileEditing ? "hidden lg:block" : ""}`}>
+        <div className="mx-auto max-w-[1440px] px-4 lg:px-8 flex items-center gap-8 min-h-14">
+          <strong className="text-lg">二手拍上架</strong>
+          <nav aria-label="主要" className="hidden lg:flex gap-6">
+            {navItem("photos", "照片")}
+            {navItem("products", "商品")}
+          </nav>
+          <div className="ml-auto -mr-2">
+            <SyncPanel
+              enabled={sync.enabled}
+              status={sync.status}
+              onEnable={sync.enable}
+              onDisable={sync.disable}
+              onSyncNow={sync.syncNow}
+            />
+          </div>
         </div>
       </header>
 
-      {/* ---------- 1. 匯入 ---------- */}
-      <section className="space-y-3">
-        <h2 className="text-sm font-semibold text-neutral-500">① 匯入照片</h2>
-        <div className="grid grid-cols-3 gap-2 sm:gap-3">
-          <button
-            type="button"
-            onClick={() => cameraInputRef.current?.click()}
-            className="rounded-lg bg-neutral-900 text-white px-3 py-3 text-sm font-medium dark:bg-white dark:text-neutral-900"
-          >
-            📷 拍照
-          </button>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="rounded-lg border border-neutral-300 px-3 py-3 text-sm font-medium dark:border-neutral-700"
-          >
-            🖼️ 選照片
-          </button>
-          <button
-            type="button"
-            onClick={() => folderInputRef.current?.click()}
-            className="rounded-lg border border-neutral-300 px-3 py-3 text-sm font-medium dark:border-neutral-700"
-          >
-            📁 加入資料夾
-          </button>
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/*"
-            capture="environment"
-            className="hidden"
-            onChange={(e) => {
-              addImported(fromFileList(e.target.files));
-              e.target.value = "";
-            }}
-          />
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden"
-            onChange={(e) => {
-              addImported(fromFileList(e.target.files));
-              e.target.value = "";
-            }}
-          />
-          <input
-            ref={folderInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
-            onChange={(e) => {
-              addImported(fromFileList(e.target.files));
-              e.target.value = "";
-            }}
-          />
-        </div>
-        <p className="text-xs text-neutral-500">
-          「選照片」可一次多選檔案；「加入資料夾」會連同子資料夾一起匯入，可重複點選累加多個資料夾。桌機也可以直接把多個資料夾／檔案一起拖進這個頁面。重複的檔案會自動略過。
-        </p>
-
-        <label className="flex items-start gap-3 rounded-lg border border-neutral-200 dark:border-neutral-800 px-3 py-2.5 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={autoGroup}
-            onChange={(e) => changeAutoGroup(e.target.checked)}
-            className="mt-0.5 w-4 h-4 accent-violet-600 flex-shrink-0"
-          />
-          <span className="text-sm">
-            <span className="font-medium">匯入後自動 AI 分類</span>
-            <span className="block text-xs text-neutral-500">
-              開啟：每次匯入完立即自動把同一商品的照片配成一組。關閉：匯入後先手動勾選整理，需要時再按「AI 自動分類」。
-            </span>
-          </span>
-        </label>
-
-        {(photos.length > 0 || importNote) && (
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <p className="text-neutral-600 dark:text-neutral-400">
-              共 {photos.length} 張 · 未分類 {pool.length} · 商品 {products.length}
-              {importNote && (
-                <span className="text-neutral-400"> · {importNote}</span>
-              )}
-            </p>
-            {photos.length > 0 && (
-              <button
-                type="button"
-                onClick={clearAll}
-                disabled={busy}
-                className="text-neutral-500 underline disabled:opacity-50 flex-shrink-0"
-              >
-                全部清除
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-
-      <div
-        className={
-          split
-            ? "md:grid md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] md:gap-6 md:items-start"
-            : ""
-        }
-      >
-      {/* ---------- 2. 未分類照片 ---------- */}
-      {/* 並排時左欄固定在畫面上，往下捲商品時還看得到未分類照片，方便勾選後「移入已選」 */}
-      {pool.length > 0 && (
-        <section
-          className={`mt-8 space-y-3 ${
-            split
-              ? "md:sticky md:top-4 md:max-h-[calc(100vh-7rem)] md:overflow-y-auto md:pr-1"
-              : ""
+      {/* ---------- 照片：匯入、分組 ---------- */}
+      {photosView && (
+        <main
+          className={`mx-auto px-4 lg:px-8 pt-5 lg:pt-8 pb-32 ${
+            products.length > 0
+              ? "max-w-[1440px] flex flex-col gap-10 md:grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-8 lg:gap-12 md:items-start"
+              : "max-w-3xl"
           }`}
         >
-          {/* 並排時標題和 AI 按鈕固定在左欄頂端，捲照片時不會跑掉 */}
-          <div
-            className={`space-y-3 ${
-              split
-                ? "md:sticky md:top-0 md:z-10 md:bg-white md:dark:bg-neutral-950 md:pb-3"
-                : ""
+          {/* 寬螢幕左欄固定在畫面上，往下捲商品時還看得到未分類照片，方便勾選後「移入已選」 */}
+          <section
+            className={`flex flex-col gap-4 ${
+              products.length > 0 ? "md:sticky md:top-0 md:max-h-dvh md:overflow-y-auto md:py-4 md:-my-4 md:px-1 md:-mx-1" : ""
             }`}
           >
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-neutral-500">
-              ② 未分類照片（{pool.length}）
-            </h2>
-          </div>
-          <p className="text-xs text-neutral-500">
-            點照片勾選同一件商品的多張照片 → 按下方「建立商品」；或交給 AI 一次配對全部。
-          </p>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 className="text-2xl lg:text-[26px] font-bold">
+                {pool.length > 0 ? `未分類 ${pool.length} 張` : "照片"}
+              </h1>
+              <div className="grid grid-cols-3 gap-2 w-full sm:flex sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => cameraInputRef.current?.click()}
+                  className={`${photos.length === 0 ? btnPrimary : btnSecondary} !px-2 sm:!px-4 lg:hidden`}
+                >
+                  <CameraIcon /> 拍照
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`${btnSecondary} !px-2 sm:!px-4`}
+                >
+                  <ImageIcon /> 選照片
+                </button>
+                <button
+                  type="button"
+                  onClick={() => folderInputRef.current?.click()}
+                  className={`${btnSecondary} !px-2 sm:!px-4`}
+                  title="連同子資料夾一起匯入，可重複加入多個資料夾"
+                >
+                  <FolderIcon /> 資料夾
+                </button>
+              </div>
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => {
+                  addImported(fromFileList(e.target.files));
+                  e.target.value = "";
+                }}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  addImported(fromFileList(e.target.files));
+                  e.target.value = "";
+                }}
+              />
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+                onChange={(e) => {
+                  addImported(fromFileList(e.target.files));
+                  e.target.value = "";
+                }}
+              />
+            </div>
 
-          <button
-            type="button"
-            onClick={groupPool}
-            disabled={groupablePool.length === 0}
-            className="w-full rounded-lg bg-violet-600 text-white px-4 py-3 text-sm font-semibold disabled:opacity-50 hover:bg-violet-700 transition-colors"
-          >
-            {grouping
-              ? `AI 分類中… ${groupProgress.done}/${groupProgress.total}` +
-                (groupablePool.length > 0
-                  ? `（再加入 ${groupablePool.length} 張）`
-                  : "")
-              : `🤖 AI 自動分類（${groupablePool.length} 張）`}
-          </button>
-          {groupError && (
-            <p className="text-xs text-red-600">AI 分類失敗：{groupError}</p>
-          )}
-          </div>
+            {pool.length > 0 && (
+              <p className="text-[15px] text-muted text-balance">勾選同一件商品的照片來建立商品，或讓 AI 一次配對。</p>
+            )}
 
-          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              {pool.length > 0 && (
+                <button
+                  type="button"
+                  onClick={groupPool}
+                  disabled={groupablePool.length === 0}
+                  className={btnPrimary}
+                >
+                  {grouping
+                    ? `AI 分類中 ${groupProgress.done}/${groupProgress.total}` +
+                      (groupablePool.length > 0 ? `，再加入 ${groupablePool.length} 張` : "")
+                    : `AI 自動分類 ${groupablePool.length} 張`}
+                </button>
+              )}
+              <label className={checkRow} title="每次匯入完，自動把同一件商品的照片配成一組">
+                <input type="checkbox" checked={autoGroup} onChange={(e) => changeAutoGroup(e.target.checked)} />
+                匯入後自動分類
+              </label>
+            </div>
+            {groupError && <p className="text-sm text-flaw">AI 分類失敗：{groupError}</p>}
+
+            {pool.length === 0 && restored && (
+              <div className="rounded-xl border border-dashed border-edge px-6 py-12 text-center text-muted">
+                {photos.length === 0 ? (
+                  <>
+                    <p className="font-semibold text-ink">先加入要賣的商品照片</p>
+                    <p className="mt-1 text-[15px]">
+                      <span className="hidden lg:inline">也可以把照片或資料夾直接拖進來。</span>
+                      照片和資料會自動保存在這台裝置。
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>照片都分好了。</p>
+                    <button type="button" onClick={() => changeView("products")} className={`${btnSecondary} mt-3`}>
+                      去填上架資料 <NextIcon />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
             {poolByFolder.map(([folder, folderPhotos]) => {
               const selectable = folderPhotos.filter((p) => !groupingIds.has(p.id));
-              const allOn =
-                selectable.length > 0 &&
-                selectable.every((p) => selectedPhotos.has(p.id));
+              const allOn = selectable.length > 0 && selectable.every((p) => selectedPhotos.has(p.id));
               return (
                 <div key={folder || "__loose"}>
-                  {(poolByFolder.length > 1 || folder) && (
-                    <div className="flex items-center justify-between mb-1.5 text-xs">
-                      <span className="text-neutral-600 dark:text-neutral-400 truncate">
-                        {folder ? `📁 ${folder}` : "個別選取的照片"}
-                        <span className="text-neutral-400">（{folderPhotos.length}）</span>
-                      </span>
-                      {selectable.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => toggleFolder(folderPhotos)}
-                          className="text-blue-600 underline flex-shrink-0"
-                        >
-                          {allOn ? "取消全選" : "全選此組"}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  <div
-                    className={`grid grid-cols-3 sm:grid-cols-5 gap-2 ${
-                      split ? "md:grid-cols-3 lg:grid-cols-4" : ""
-                    }`}
-                  >
+                  <div className="flex items-center justify-between gap-3 min-h-11 text-[15px]">
+                    <h2 className="font-semibold truncate" title={folder || undefined}>
+                      {folder || "個別加入"} <span className="font-normal text-muted">{folderPhotos.length} 張</span>
+                    </h2>
+                    {selectable.length > 0 && (
+                      <button type="button" onClick={() => toggleFolder(folderPhotos)} className={`${btnText} !text-accent -mr-2`}>
+                        {allOn ? "取消全選" : "全選"}
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 lg:gap-2.5">
                     {folderPhotos.map((photo) => (
                       <PhotoTile
                         key={photo.id}
@@ -1088,209 +1063,185 @@ export default function Home() {
                 </div>
               );
             })}
-          </div>
-        </section>
-      )}
 
-      {/* ---------- 3. 商品 ---------- */}
-      {products.length > 0 && (
-        <section className="mt-8 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-neutral-500">
-              ③ 商品（{products.length}）
-            </h2>
-            <span className="flex-1" />
-            <button
-              type="button"
-              onClick={exportCsv}
-              className="text-sm text-neutral-600 dark:text-neutral-400 underline"
-              title="一個商品一列，可以用 Excel／Google 試算表打開"
-            >
-              匯出 CSV
-            </button>
-            {recognizedProducts.length > 0 && (
-              <button
-                type="button"
-                onClick={toggleAllChecked}
-                className="text-sm text-emerald-700 dark:text-emerald-400 underline"
-              >
-                {allChecked ? "全不選" : "全選已辨識"}
-              </button>
+            {(photos.length > 0 || importNote) && (
+              <div className="flex items-center justify-between gap-3 text-sm text-muted">
+                <p role="status">
+                  共 {photos.length} 張{importNote ? `，${importNote}` : ""}
+                </p>
+                {photos.length > 0 && (
+                  <button type="button" onClick={clearAll} disabled={busy} className={`${btnText} -mr-2`}>
+                    全部清除
+                  </button>
+                )}
+              </div>
             )}
-          </div>
-          <p className="text-xs text-neutral-500">
-            點照片可勾選，再按其他商品的「移入已選」搬移；✕ 把照片移回未分類；「拆散」整組放回。分組調整好後，再讓 AI 填上架資料；按「📝 上架資料」可以逐欄修改、標記照片、查行情、產生商品圖。
-          </p>
+          </section>
 
-          <button
-            type="button"
-            onClick={recognizeProducts}
-            disabled={recognizing || pendingInfo.length === 0}
-            className="w-full rounded-lg bg-blue-600 text-white px-4 py-3 text-sm font-semibold disabled:opacity-50 hover:bg-blue-700 transition-colors"
-          >
-            {recognizing
-              ? "AI 填上架資料中…"
-              : pendingInfo.length === 0
-              ? "上架資料已全部由 AI 填過"
-              : `🤖 AI 填入上架資料（${pendingInfo.length} 個商品）`}
-          </button>
-          <label className="flex items-start gap-2 text-xs text-neutral-600 dark:text-neutral-400">
-            <input
-              type="checkbox"
-              checked={autoPrice}
-              onChange={(e) => changeAutoPrice(e.target.checked)}
-              className="mt-0.5 accent-blue-600"
-            />
-            <span>
-              <span className="font-medium text-neutral-800 dark:text-neutral-200">填完順便查行情</span>
-              ：每件填完後上網查官方原定價（含年份）、目前新品價、二手行情，記到上架資料。每件多 10–20 秒、會用搜尋額度；大量處理時建議關掉，確認型號後再逐件查。
-            </span>
-          </label>
-
-          <div className="space-y-3">
-            {products.map((product, i) => {
-              const productPhotos = product.photoIds
-                .map((id) => photoById.get(id))
-                .filter((p): p is Photo => !!p);
-              let movable = 0;
-              for (const id of selectedPhotos) {
-                if (!groupingIds.has(id) && productOfPhoto.get(id) !== product.id) movable++;
-              }
-              return (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  index={i}
-                  photos={productPhotos}
-                  selectedPhotos={selectedPhotos}
-                  movableCount={movable}
-                  checked={checkedProducts.has(product.id)}
-                  photoErrors={photoErrors}
-                  onToggleChecked={() => toggleChecked(product.id)}
-                  onMoveSelectedHere={() => moveSelected(product.id)}
-                  onDissolve={() => dissolveProduct(product.id)}
-                  onRemovePhoto={(photoId) => removeFromProduct(product.id, photoId)}
-                  onTogglePhoto={togglePhoto}
-                  onZoom={setZoomId}
-                  onEdit={() => openEditor(product.id)}
-                />
-              );
-            })}
-          </div>
-        </section>
+          {products.length > 0 && (
+            <section className="flex flex-col gap-4 min-w-0">
+              <div className="flex items-center justify-between gap-3 min-h-11">
+                <h2 className="text-2xl lg:text-[26px] font-bold">商品 {products.length} 件</h2>
+                <button type="button" onClick={() => changeView("products")} className={btnSecondary}>
+                  去填上架資料 <NextIcon />
+                </button>
+              </div>
+              <div className="rounded-xl border border-line bg-surface">
+                {products.map((product) => {
+                  let movable = 0;
+                  for (const id of selectedPhotos) {
+                    if (!groupingIds.has(id) && productOfPhoto.get(id) !== product.id) movable++;
+                  }
+                  return (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      photos={product.photoIds.map((id) => photoById.get(id)).filter((p): p is Photo => !!p)}
+                      selectedPhotos={selectedPhotos}
+                      movableCount={movable}
+                      photoErrors={photoErrors}
+                      onMoveSelectedHere={() => moveSelected(product.id)}
+                      onDissolve={() => dissolveProduct(product.id)}
+                      onRemovePhoto={(photoId) => removeFromProduct(product.id, photoId)}
+                      onTogglePhoto={togglePhoto}
+                      onZoom={setZoomId}
+                      onEdit={() => openEditor(product.id)}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </main>
       )}
-      </div>
 
-      {/* ---------- 底部操作列 ---------- */}
-      {selectedCount > 0 ? (
-        <div className="fixed bottom-0 inset-x-0 border-t border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-950/95 backdrop-blur px-4 py-3">
-          <div
-            className={`mx-auto flex items-center gap-3 ${split ? "max-w-3xl md:max-w-6xl" : "max-w-3xl"}`}
-          >
-            <div className="text-sm text-neutral-600 dark:text-neutral-400 flex-1">
-              已選{" "}
-              <span className="font-semibold text-neutral-900 dark:text-neutral-100">
-                {selectedCount}
-              </span>{" "}
-              張照片
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedPhotos(new Set())}
-              className="text-sm text-neutral-500 underline"
+      {/* ---------- 商品：清單 + 上架資料 ---------- */}
+      {!photosView &&
+        (current ? (
+          <main className="mx-auto max-w-[1440px] lg:px-8 lg:pt-8 lg:pb-14 lg:grid lg:grid-cols-[252px_minmax(0,1fr)] lg:gap-10 lg:items-start">
+            <aside
+              aria-label="商品清單"
+              className={`px-4 pt-5 pb-28 lg:p-0 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-3rem)] lg:overflow-y-auto lg:px-2.5 lg:-mx-2.5 ${opened ? "hidden lg:block" : ""}`}
             >
+              <ProductList
+                products={products}
+                photoById={photoById}
+                currentId={current.id}
+                onOpen={openEditor}
+                pendingCount={pendingInfo.length}
+                recognizing={recognizing}
+                onRecognizeAll={recognizeProducts}
+                autoPrice={autoPrice}
+                onAutoPrice={changeAutoPrice}
+                onExportCsv={exportCsv}
+                checked={checkedProducts}
+                onToggleChecked={toggleChecked}
+                onToggleAll={toggleAllChecked}
+                onCopyChecked={copyChecked}
+              />
+            </aside>
+            <div className={`min-w-0 ${opened ? "" : "hidden lg:block"}`}>
+              <ListingEditor
+                product={current.listing ? current : { ...current, listing: newListing(current) }}
+                index={currentIndex}
+                photos={current.photoIds.map((id) => photoById.get(id)).filter((p): p is Photo => !!p)}
+                onField={(key, value) => setListingField(current.id, key, value)}
+                onPhoto={updatePhoto}
+                onReorder={(ids) => reorderPhotos(current.id, ids)}
+                onAiFill={(overwrite) => recognizeOne(current.id, overwrite)}
+                onPrev={currentIndex > 0 ? () => openEditor(products[currentIndex - 1].id) : undefined}
+                onNext={
+                  currentIndex < products.length - 1 ? () => openEditor(products[currentIndex + 1].id) : undefined
+                }
+                onClose={() => setEditingId(null)}
+                onZoom={setZoomId}
+              />
+            </div>
+          </main>
+        ) : (
+          <main className="mx-auto max-w-3xl px-4 pt-8 pb-32">
+            <div className="rounded-xl border border-dashed border-edge px-6 py-12 text-center">
+              <p className="font-semibold">還沒有商品</p>
+              <p className="mt-1 text-[15px] text-muted">先到「照片」把同一件商品的照片分成一組。</p>
+              <button type="button" onClick={() => changeView("photos")} className={`${btnPrimary} mt-4`}>
+                去分照片
+              </button>
+            </div>
+          </main>
+        ))}
+
+      {/* ---------- 底部：已選照片，或手機的分頁列 ---------- */}
+      {selecting && (
+        <div className="fixed z-30 bottom-0 inset-x-0 lg:bottom-6 lg:px-4 pointer-events-none">
+          <div className="pointer-events-auto mx-auto lg:max-w-[560px] lg:rounded-[14px] lg:shadow-xl bg-[#17191a] text-white dark:bg-[#2a2f32] flex items-center gap-2 pl-5 pr-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] lg:pb-2.5">
+            <span className="flex-1 font-semibold" role="status">已選 {selectedCount} 張照片</span>
+            <button type="button" onClick={() => setSelectedPhotos(new Set())} className={`${btnText} !text-white/80`}>
               取消
             </button>
             <button
               type="button"
               onClick={() => moveSelected()}
-              className="rounded-lg bg-blue-600 text-white px-4 py-2.5 text-sm font-semibold hover:bg-blue-700 transition-colors"
+              className="min-h-11 px-4 rounded-lg bg-white text-[#17191a] text-[15px] font-semibold"
             >
-              ＋ 建立商品（{selectedCount} 張）
+              建立商品
             </button>
           </div>
         </div>
-      ) : (
-        recognizedProducts.length > 0 && (
-          <div className="fixed bottom-0 inset-x-0 border-t border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-950/95 backdrop-blur px-4 py-3">
-            <div
-            className={`mx-auto flex items-center gap-3 ${split ? "max-w-3xl md:max-w-6xl" : "max-w-3xl"}`}
-          >
-              <div className="text-sm text-neutral-600 dark:text-neutral-400 flex-1">
-                已勾選{" "}
-                <span className="font-semibold text-neutral-900 dark:text-neutral-100">
-                  {checkedCount}
-                </span>{" "}
-                / {recognizedProducts.length} 個商品
-              </div>
-              <button
-                type="button"
-                onClick={copyChecked}
-                disabled={checkedCount === 0}
-                className="rounded-lg bg-emerald-600 text-white px-4 py-2.5 text-sm font-semibold disabled:opacity-40 hover:bg-emerald-700 transition-colors"
-              >
-                {justCopied ? "✓ 已複製" : `📋 複製勾選 (${checkedCount})`}
-              </button>
-            </div>
-          </div>
-        )
+      )}
+      {!selecting && !mobileEditing && (
+        <nav
+          aria-label="主要"
+          className="lg:hidden fixed z-30 bottom-0 inset-x-0 flex bg-surface border-t border-line pb-[env(safe-area-inset-bottom)]"
+        >
+          {(
+            [
+              ["photos", "照片", GridIcon],
+              ["products", "商品", ListIcon],
+            ] as const
+          ).map(([v, label, Icon]) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => changeView(v)}
+              aria-current={view === v ? "page" : undefined}
+              className={`flex-1 min-h-[60px] flex flex-col items-center justify-center gap-0.5 text-[13px] ${
+                view === v ? "font-semibold" : "text-muted font-medium"
+              }`}
+            >
+              <Icon size={22} />
+              {label}
+            </button>
+          ))}
+        </nav>
       )}
 
       {/* ---------- 拖放提示 ---------- */}
       {dragging && (
-        <div className="fixed inset-0 z-40 bg-blue-600/15 border-4 border-dashed border-blue-600 flex items-center justify-center pointer-events-none">
-          <div className="rounded-lg bg-white dark:bg-neutral-900 px-5 py-3 text-sm font-medium shadow">
-            放開以匯入照片／資料夾
-          </div>
+        <div className="fixed inset-0 z-50 bg-accent/15 border-4 border-dashed border-accent flex items-center justify-center pointer-events-none">
+          <div className="rounded-lg bg-surface px-5 py-3 font-medium shadow">放開以匯入照片／資料夾</div>
         </div>
-      )}
-
-      {/* ---------- 上架資料編輯 ---------- */}
-      {editingProduct && (
-        <ListingEditor
-          product={editingProduct}
-          index={editingIndex}
-          total={products.length}
-          photos={editingProduct.photoIds
-            .map((id) => photoById.get(id))
-            .filter((p): p is Photo => !!p)}
-          onField={(key, value) => setListingField(editingProduct.id, key, value)}
-          onPhoto={updatePhoto}
-          onReorder={(ids) => reorderPhotos(editingProduct.id, ids)}
-          onAiFill={(overwrite) => recognizeOne(editingProduct.id, overwrite)}
-          autoPrice={autoPrice}
-          onAutoPrice={changeAutoPrice}
-          onPrev={
-            editingIndex > 0 ? () => openEditor(products[editingIndex - 1].id) : undefined
-          }
-          onNext={
-            editingIndex < products.length - 1
-              ? () => openEditor(products[editingIndex + 1].id)
-              : undefined
-          }
-          onClose={() => setEditingId(null)}
-          onZoom={setZoomId}
-        />
       )}
 
       {/* ---------- 放大檢視 ---------- */}
       {zoomPhoto && (
         <div
+          role="dialog"
+          aria-modal
+          aria-label="放大檢視"
           className="fixed inset-0 z-[60] bg-black/85 flex flex-col items-center justify-center p-4"
           onClick={() => setZoomId(null)}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={zoomPhoto.previewUrl}
-            alt={zoomPhoto.name}
-            className="max-w-full max-h-[85vh] object-contain"
-          />
-          <p className="mt-3 text-xs text-white/80 text-center break-all">
+          <img src={zoomPhoto.previewUrl} alt={zoomPhoto.name} className="max-w-full max-h-[80vh] object-contain" />
+          <p className="mt-3 text-sm text-white/80 text-center break-all">
             {zoomPhoto.folder ? `${zoomPhoto.folder}/` : ""}
             {zoomPhoto.name}
           </p>
+          <button type="button" autoFocus className="mt-2 min-h-11 px-4 rounded-lg text-white border border-white/40">
+            關閉
+          </button>
         </div>
       )}
-    </main>
+    </div>
   );
 }

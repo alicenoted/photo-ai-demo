@@ -1,27 +1,77 @@
 @import "tailwindcss";
 
+/* 顏色只在這裡定義；元件用 bg-surface、text-muted 這類名稱，深色模式自動換 */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --ground: #f6f7f7;
+  --surface: #ffffff;
+  --sunken: #e4e8e9;
+  --ink: #17191a;
+  --on-ink: #ffffff;
+  --muted: #5c6366;
+  --line: #dfe3e4;
+  --edge: #c9cfd1;
+  --accent: #2347c5;
+  --flaw: #a83b08;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --ground: #121415;
+    --surface: #1b1e20;
+    --sunken: #2a2f32;
+    --ink: #eceff0;
+    --on-ink: #17191a;
+    --muted: #a3abae;
+    --line: #2e3336;
+    --edge: #4a5155;
+    --accent: #93a9f7;
+    --flaw: #f29b6e;
   }
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-ground: var(--ground);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-accent: var(--accent);
+  --color-flaw: var(--flaw);
+}
+
+:root {
+  color-scheme: light dark;
 }
 
 html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--font-inter), "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+select,
+summary {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+
+:where(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--accent);
 }
