@@ -15,11 +15,11 @@ export interface ProductImageOptions {
 }
 
 export const ACCENTS = [
+  { label: "黑", value: "#171717" },
   { label: "橘", value: "#ea580c" },
   { label: "紅", value: "#dc2626" },
   { label: "綠", value: "#059669" },
   { label: "藍", value: "#2563eb" },
-  { label: "黑", value: "#171717" },
 ];
 
 const SIZE = 1080;
@@ -107,7 +107,7 @@ function pill(
   const h = opts.h ?? Math.round(opts.size * 1.7);
   const w = ctx.measureText(text).width + padX * 2;
   ctx.fillStyle = opts.bg;
-  roundRect(ctx, x, y, w, h, h / 2);
+  roundRect(ctx, x, y, w, h, 8);
   ctx.fill();
   ctx.fillStyle = opts.fg;
   ctx.textBaseline = "middle";
@@ -170,7 +170,7 @@ export async function renderProductImage(
         const tag = `${n}｜${p.role ?? "照片"}${p.role === "瑕疵" && p.note?.trim() ? `：${p.note.trim()}` : ""}`;
         ctx.font = `700 24px ${FONT}`;
         pill(ctx, ellipsis(ctx, tag, thumbW - 50), mainW + gap + 10, y + th - 52, {
-          bg: p.role === "瑕疵" ? "rgba(220,38,38,0.92)" : "rgba(0,0,0,0.62)",
+          bg: p.role === "瑕疵" ? "#a83b08" : "#17191a",
           fg: "#fff",
           size: 24,
         });

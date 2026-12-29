@@ -1,6 +1,23 @@
 "use client";
 
 import type { Photo } from "@/lib/types";
+import { CheckIcon, CloseIcon, ZoomIcon } from "./icons";
+
+/** 照片編號：分組、品相說明、商品圖、下載檔名都用同一組號碼；瑕疵是橘色 */
+export function PhotoNumber({ n, defect }: { n: number; defect?: boolean }) {
+  return (
+    <span
+      className={`inline-flex flex-none items-center justify-center min-w-5 h-5 px-1 rounded-[5px] text-xs font-semibold leading-none text-on-ink tabular-nums ${
+        defect ? "bg-flaw" : "bg-ink"
+      }`}
+    >
+      {n}
+    </span>
+  );
+}
+
+const toolCls =
+  "absolute w-8 h-8 rounded-md bg-black/60 text-white flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity";
 
 export function PhotoTile({
   photo,
@@ -26,103 +43,57 @@ export function PhotoTile({
   badge?: { n: number; role?: string; defect?: boolean };
 }) {
   return (
-    <div
-      role="checkbox"
-      aria-checked={selected}
-      aria-disabled={busy}
-      tabIndex={busy ? -1 : 0}
-      title={photo.folder ? `${photo.folder}/${photo.name}` : photo.name}
-      onClick={() => !busy && onToggle()}
-      onKeyDown={(e) => {
-        if (busy) return;
-        if (e.key === " " || e.key === "Enter") {
-          e.preventDefault();
-          onToggle();
-        }
-      }}
-      className={`relative aspect-square rounded-md overflow-hidden bg-neutral-100 dark:bg-neutral-900 group select-none ${
-        busy ? "cursor-wait" : "cursor-pointer"
-      } ${
-        selected
-          ? "ring-3 ring-blue-600 ring-offset-1 ring-offset-white dark:ring-offset-neutral-950"
-          : ""
-      }`}
-    >
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={photo.previewUrl}
-        alt={photo.name}
-        loading="lazy"
-        draggable={false}
-        className={`absolute inset-0 w-full h-full object-cover transition-opacity ${
-          selected ? "opacity-80" : ""
-        }`}
-      />
-
-      <span
-        className={`absolute top-1 left-1 w-5 h-5 rounded-full border-2 flex items-center justify-center text-[11px] font-bold ${
-          selected
-            ? "bg-blue-600 border-blue-600 text-white"
-            : "bg-black/30 border-white/90 text-transparent"
-        }`}
-        aria-hidden
-      >
-        ✓
-      </span>
-
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onRemove();
-        }}
-        className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-xs flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
-        aria-label={removeLabel}
-        title={removeLabel}
-      >
-        ✕
-      </button>
-
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onZoom();
-        }}
-        className="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-[11px] flex items-center justify-center sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-opacity"
-        aria-label="放大檢視"
-        title="放大檢視"
-      >
-        🔍
-      </button>
-
-      {badge && !error && (
-        <span
-          className={`absolute bottom-1 left-1 max-w-[calc(100%-2.25rem)] truncate rounded px-1 py-px text-[10px] font-medium text-white ${
-            badge.defect ? "bg-red-600/90" : "bg-black/60"
-          }`}
+    <div className="min-w-0">
+      <div className="relative aspect-square rounded-lg overflow-hidden bg-sunken group select-none">
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={selected}
+          aria-label={`選取 ${photo.name}`}
+          disabled={busy}
+          onClick={onToggle}
+          title={photo.folder ? `${photo.folder}/${photo.name}` : photo.name}
+          className="absolute inset-0 w-full h-full rounded-lg focus-visible:-outline-offset-4"
         >
-          {badge.n}
-          {badge.role ? ` ${badge.role}` : ""}
-        </span>
-      )}
-
-      {busy && (
-        <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-          <span className="px-1.5 py-0.5 rounded bg-blue-600/90 text-white text-[10px] animate-pulse">
-            AI 分類中
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={photo.previewUrl}
+            alt={photo.name}
+            loading="lazy"
+            draggable={false}
+            className="w-full h-full object-cover"
+          />
+          {selected && <span className="absolute inset-0 rounded-lg border-4 border-accent" aria-hidden />}
+          <span
+            className={`absolute top-2 right-2 w-6 h-6 rounded-full border-2 flex items-center justify-center ${
+              selected ? "bg-accent border-surface text-on-ink" : "bg-white/85 border-[#5c6366]"
+            }`}
+            aria-hidden
+          >
+            {selected && <CheckIcon size={14} />}
           </span>
-        </div>
-      )}
+        </button>
 
-      {error && (
-        <div
-          className="absolute inset-x-0 bottom-0 px-1 py-0.5 text-[9px] bg-red-600/90 text-white truncate"
-          title={error}
-        >
-          {error}
+        <button type="button" onClick={onRemove} className={`${toolCls} top-1 left-1`} aria-label={removeLabel} title={removeLabel}>
+          <CloseIcon size={16} />
+        </button>
+        <button type="button" onClick={onZoom} className={`${toolCls} bottom-1 right-1`} aria-label="放大檢視" title="放大檢視">
+          <ZoomIcon size={16} />
+        </button>
+
+        {busy && (
+          <div className="absolute inset-0 bg-black/50 flex items-center justify-center text-white text-xs font-medium motion-safe:animate-pulse">
+            AI 分類中
+          </div>
+        )}
+      </div>
+      {badge && (
+        <div className={`mt-1.5 flex items-center gap-1.5 text-[13px] ${badge.defect ? "text-flaw" : "text-muted"}`}>
+          <PhotoNumber n={badge.n} defect={badge.defect} />
+          <span className="truncate">{badge.role ?? "未標記"}</span>
         </div>
       )}
+      {error && <p className="mt-1 text-xs text-flaw break-words">{error}</p>}
     </div>
   );
 }
