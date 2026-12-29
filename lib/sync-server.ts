@@ -34,7 +34,7 @@ export function checkAuth(request: Request): void {
   if (!pass || pass.startsWith("請改成") || !storage()) throw new SyncConfigError("SYNC_NOT_CONFIGURED");
   const given = decodeURIComponent(request.headers.get("x-sync-key") ?? "");
   if (!given || !timingSafeEqual(digest(given), digest(pass))) {
-    throw new SyncAuthError("密語不正確");
+    throw new SyncAuthError("密語不正確。請確認和 Vercel 的 SYNC_PASSPHRASE 一樣。");
   }
 }
 
@@ -42,7 +42,7 @@ export function checkAuth(request: Request): void {
 export function syncError(error: unknown): Response {
   if (error instanceof SyncConfigError) {
     return Response.json(
-      { error: "伺服器還沒設定同步：需要 Vercel Blob（BLOB_READ_WRITE_TOKEN）和 SYNC_PASSPHRASE", code: "NOT_CONFIGURED" },
+      { error: "同步功能還沒設定。請到 Vercel 連接 Blob 儲存空間並加入 SYNC_PASSPHRASE，再重新部署。", code: "NOT_CONFIGURED" },
       { status: 503 }
     );
   }

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compressImage, type CompressedImage } from "@/lib/compress";
 import { postJsonWithRetry } from "@/lib/api";
+import { friendlyError } from "@/lib/error-text";
 import {
   clearWorkspace,
   deletePhotoFile,
@@ -37,6 +38,7 @@ import type {
   Product,
   RecognizeResponseBody,
 } from "@/lib/types";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ListingEditor } from "./components/ListingEditor";
 import { SyncPanel } from "./components/SyncPanel";
 import { syncKeyEnabled, useSync } from "./useSync";
@@ -82,8 +84,6 @@ function withPhotoIds(p: Product, photoIds: string[]): Product {
   };
 }
 
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
 /** 新的上架資料：帶入賣家預設的交易方式，和已辨識的品名／品牌／分類 */
 function newListing(p: Product): Listing {
   return emptyListing({
@@ -111,6 +111,7 @@ export default function Home() {
   const [groupingIds, setGroupingIds] = useState<Set<string>>(new Set());
   const [groupProgress, setGroupProgress] = useState({ done: 0, total: 0 });
   const [groupError, setGroupError] = useState<string | null>(null);
+  const [confirmingClear, setConfirmingClear] = useState(false);
   const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
   const [recognizing, setRecognizing] = useState(false);
   const [zoomId, setZoomId] = useState<string | null>(null);
@@ -321,7 +322,8 @@ export default function Home() {
             img = await getCompressed(photo, GROUP_DIM, GROUP_QUALITY);
           } catch (e) {
             idx++;
-            setPhotoErrors((prev) => ({ ...prev, [id]: `無法讀取：${errMsg(e)}` }));
+            console.warn("[image]", e);
+            setPhotoErrors((prev) => ({ ...prev, [id]: "讀不出來，請轉成 JPG 再匯入" }));
             finishGrouping([id]);
             continue;
           }
@@ -363,7 +365,7 @@ export default function Home() {
           const covered = new Set([...groups.flat(), ...carry]);
           finishGrouping(chunk.map((c) => c.id).filter((id) => !covered.has(id)));
         } catch (e) {
-          setGroupError(errMsg(e));
+          setGroupError(friendlyError(e, "ai"));
           finishGrouping(chunk.map((c) => c.id));
         }
       }
@@ -386,7 +388,7 @@ export default function Home() {
       if (wasIdle) setGroupError(null);
       groupChainRef.current = groupChainRef.current
         .then(() => runGroupingJob(fresh))
-        .catch((e) => setGroupError(errMsg(e)));
+        .catch((e) => setGroupError(friendlyError(e, "ai")));
     },
     [runGroupingJob]
   );
@@ -400,7 +402,7 @@ export default function Home() {
   const addImported = useCallback(
     (files: ImportedFile[]) => {
       if (files.length === 0) {
-        setImportNote("沒有找到可匯入的圖片檔");
+        setImportNote("這裡沒有可匯入的圖片。請換一個資料夾，或直接選照片。");
         return;
       }
       const existing = new Set(photosRef.current.map((p) => p.key));
@@ -472,7 +474,10 @@ export default function Home() {
       setDragging(false);
       fromDataTransfer(e.dataTransfer)
         .then((files) => addImportedRef.current(files))
-        .catch((err) => setImportNote(`匯入失敗：${errMsg(err)}`));
+        .catch((err) => {
+          console.warn("[import]", err);
+          setImportNote("匯入沒有完成。請再拖放一次，或改用「選照片」。");
+        });
     };
     document.addEventListener("dragenter", onEnter);
     document.addEventListener("dragover", onOver);
@@ -515,14 +520,7 @@ export default function Home() {
   }, []);
 
   const clearAll = useCallback(() => {
-    if (
-      syncKeyEnabled() &&
-      !window.confirm(
-        "已開啟跨裝置同步：全部清除會同時刪掉雲端和其他裝置上的照片與資料。\n只想清這台裝置的話，請先關閉同步。\n\n確定全部清除？"
-      )
-    ) {
-      return;
-    }
+    setConfirmingClear(false);
     photosRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl));
     photosRef.current = [];
     setPhotos([]);
@@ -679,12 +677,14 @@ export default function Home() {
     async (pid: string, overwrite: boolean) => {
       const prod = productsRef.current.find((p) => p.id === pid);
       if (!prod || prod.infoStatus === "running") return;
-      const signature = prod.photoIds.join(",");
+      // 只看有哪些照片，不看順序：處理期間調整排序不影響結果
+      const photoSet = (p: Product) => [...p.photoIds].sort().join(",");
+      const signature = photoSet(prod);
       const update = (fn: (p: Product) => Product) =>
         setProducts((prev) =>
           prev.map((p) =>
             // 處理期間照片組成被改過，就丟棄這次結果
-            p.id === pid && p.photoIds.join(",") === signature ? fn(p) : p
+            p.id === pid && photoSet(p) === signature ? fn(p) : p
           )
         );
 
@@ -729,11 +729,11 @@ export default function Home() {
         // 順便查行情：用剛填好的品牌型號（setState 是延後執行的，所以從目前的快照再算一次）
         // 處理期間照片組成被改過（結果被丟棄）就不查價
         const now = productsRef.current.find((p) => p.id === pid);
-        if (autoPriceRef.current && now && now.photoIds.join(",") === signature) {
+        if (autoPriceRef.current && now && photoSet(now) === signature) {
           await lookupPriceFor(pid, mergeInto(now));
         }
       } catch (e) {
-        update((p) => ({ ...p, infoStatus: "error", infoError: errMsg(e) }));
+        update((p) => ({ ...p, infoStatus: "error", infoError: friendlyError(e, "ai") }));
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -763,7 +763,7 @@ export default function Home() {
         ),
       }));
     } catch (e) {
-      setPrice((p) => ({ ...p, priceStatus: "error", priceError: errMsg(e) }));
+      setPrice((p) => ({ ...p, priceStatus: "error", priceError: friendlyError(e, "ai") }));
     }
   };
 
@@ -1067,10 +1067,10 @@ export default function Home() {
             {(photos.length > 0 || importNote) && (
               <div className="flex items-center justify-between gap-3 text-sm text-muted">
                 <p role="status">
-                  共 {photos.length} 張{importNote ? `，${importNote}` : ""}
+                  {[photos.length > 0 && `共 ${photos.length} 張`, importNote].filter(Boolean).join("，")}
                 </p>
                 {photos.length > 0 && (
-                  <button type="button" onClick={clearAll} disabled={busy} className={`${btnText} -mr-2`}>
+                  <button type="button" onClick={() => setConfirmingClear(true)} disabled={busy} className={`${btnText} -mr-2`}>
                     全部清除
                   </button>
                 )}
@@ -1220,6 +1220,27 @@ export default function Home() {
         <div className="fixed inset-0 z-50 bg-accent/15 border-4 border-dashed border-accent flex items-center justify-center pointer-events-none">
           <div className="rounded-lg bg-surface px-5 py-3 font-medium shadow">放開以匯入照片／資料夾</div>
         </div>
+      )}
+
+      {/* ---------- 全部清除確認 ---------- */}
+      {confirmingClear && (
+        <ConfirmDialog
+          title={
+            products.length > 0
+              ? `清除全部 ${photos.length} 張照片和 ${products.length} 件商品？`
+              : `清除全部 ${photos.length} 張照片？`
+          }
+          confirmLabel="全部清除"
+          cancelLabel="先不要"
+          danger
+          onConfirm={clearAll}
+          onCancel={() => setConfirmingClear(false)}
+        >
+          <p>{products.length > 0 ? "已填的上架資料也會一起刪除，無法復原。" : "刪除後無法復原。"}</p>
+          {syncKeyEnabled() && (
+            <p>跨裝置同步已開啟，雲端和其他裝置上的資料也會刪除。只想清這台裝置，請先關閉同步。</p>
+          )}
+        </ConfirmDialog>
       )}
 
       {/* ---------- 放大檢視 ---------- */}
