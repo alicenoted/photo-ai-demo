@@ -1,6 +1,6 @@
 // 所有「用 Gemini 看照片」的邏輯都在這裡，網頁版與 LINE Bot 共用，改 prompt/schema 只需要改一個地方。
 //
-// - recognizeProduct：同一件商品的多張照片 → 商品資訊、上架欄位、每張照片的角色（網頁版 /photo 用，app/api/recognize）
+// - recognizeProduct：同一件商品的多張照片 → 商品資訊、上架欄位、每張照片的角色（網頁版用，app/api/recognize）
 // - recognizeImage：一張照片 → 畫面裡所有可販售物品的清單（LINE Bot 用，app/api/line/webhook）
 
 import { GoogleGenAI, Type } from "@google/genai";

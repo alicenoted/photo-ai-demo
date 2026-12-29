@@ -1,43 +1,16 @@
-# 我的項目
-
-個人小工具集合，部署在 https://photo-ai-demo.vercel.app 。左側側邊欄可切換各項目：
-
-| 路徑 | 項目 | 實際頁面 |
-|---|---|---|
-| `/` | 首頁（項目清單） | `app/(shell)/page.tsx` |
-| `/photo` | 二手商品照片整理 → 上架資料（下方說明） | `app/(embed)/embed/photo/page.tsx` |
-| `/todo` | 我的 Todo（收件匣 + 主清單） | `app/(embed)/embed/todo/page.tsx` |
-| `/todo-classic` | 我的待辦（舊版 PWA） | `public/apps/todo-classic/`，見 [docs/todo-classic.md](docs/todo-classic.md) |
-| `/priority` | 專案優先順序（可自訂類別分欄排序、跨裝置同步，不用密語） | `public/apps/priority/`，見 [docs/priority.md](docs/priority.md) |
-| `/exit-checklist` | 離職 Checklist（需設定 KV） | `public/apps/exit-checklist/`，見 [docs/exit-checklist.md](docs/exit-checklist.md) |
-| ↗ | 塔羅（外部網站，直接開新分頁） | https://alicenoted.github.io/tarot-app-advance/ |
-| — | LINE Bot（傳照片給 Bot 辨識） | `app/api/line/webhook/route.ts`，見 [docs/line-bot.md](docs/line-bot.md) |
-
-🧩 **開發筆記 Chrome 擴充功能**（在網頁上圈選要修改的地方、整頁快照與留言、記錄開發心得，同步到 GitHub）：已搬到獨立 repo [alicenoted/dev-journal-extension](https://github.com/alicenoted/dev-journal-extension)
-
-📦 **儲藏室清空計畫**（賣 → 送 → 丟的流程、ADHD 分回合做法、可匯入待辦的檔案）：見 [docs/declutter-plan.md](docs/declutter-plan.md)
-
-### 側邊欄與「頁面保留」
-
-- 外層殼 `app/(shell)/Shell.tsx` 負責側邊欄；每個項目放在自己的 iframe 裡（來源見 `lib/projects.ts` 的 `embedSrc`）。
-- 打開過的項目切走時只隱藏、不卸載，所以切回來時畫面與輸入都還在。重新整理或關閉視窗才會重新載入。
-- 每個項目旁的 ↗ 會在新分頁開啟；外部項目（塔羅）點了直接開新分頁。
-- 側邊欄標記：**●** 已開啟、背景保留中；**轉圈** 背景執行中（項目頁用 `reportBusy()` 回報，例如照片頁 AI 分組／辨識時）。
-  滑鼠移上去可按 **✕** 關閉該頁；背景執行中會先確認。
-- 桌機版側邊欄可按 « 收合成只剩圖示，狀態記在瀏覽器。
-
-**新增項目**：在 `lib/projects.ts` 加一筆（站內用 `embedSrc`、外部網站用 `externalHref`），側邊欄、首頁、`/<slug>` 網址都會自動出現。
-純 HTML 小工具放進 `public/apps/<名稱>/`，`embedSrc` 指向它即可；Next.js 頁面放在 `app/(embed)/embed/<名稱>/`。
-
----
-
-# 照片 AI 辨識
+# 二手拍上架
 
 「批次匯入商品照片 → 分組成商品（手動 / AI）→ AI 填上架資料 → 查行情、做商品圖 → 上架」的網頁工具。
 
 - **框架**：Next.js 15（App Router）+ TypeScript + Tailwind CSS v4
 - **AI**：Google Gemini `gemini-2.5-flash`（Vision，JSON 結構化輸出）
 - **部署目標**：Vercel
+
+網址：https://photo-ai-demo.vercel.app （舊的 `/photo` 會自動轉到首頁）
+
+> 待辦、專案優先順序、離職 Checklist 已搬到 [alicenoted/my-tools](https://github.com/alicenoted/my-tools)（https://my-tools-amber-pi.vercel.app ）。
+> `public/move.html` 用來把瀏覽器裡的待辦資料搬過去；`public/apps/todo-classic/` 暫時保留，讓從 iPhone 主畫面圖示開啟的人還能匯出備份。
+> LINE Bot（傳照片給 Bot 辨識）也在這裡，見 [docs/line-bot.md](docs/line-bot.md)。
 
 ## 流程
 
@@ -96,7 +69,7 @@
    - 按鈕直接開新分頁搜尋：蝦皮、旋轉拍賣、露天、Yahoo 拍賣、FB Marketplace（二手行情）、PChome、momo（新品價）、Google
    - 「🤖 AI 上網查行情」：Gemini + Google 搜尋，三種價格分開查——**官方原定價**（上市時的建議售價＋年份；舊款找當年定價，不拿新款代替）、**目前新品價**（現在通路的全新品價格，停產會標示）、**二手行情**（區間＋建議上架價），附摘要和來源連結；可一鍵「填入參考價」、套用建議價、存到查價筆記
    - **查到的參考價**欄位：官方原定價＋定價年份、目前新品價＋查詢日期、已停產；二手價也有查詢日期（第一次輸入時自動帶今天）。原定價是 2 年以上前的價格會提醒。刊登的「原價」可一鍵選用官方原定價或目前新品價；用官方原定價時，描述會寫「原價：$2,690（2019 年定價）」
-   - 「查到的價格」輸入幾個價格（空格或逗號分隔）→ 自動算：去掉最貴的取中間價，再 +10% 留殺價空間（[儲藏室清空計畫](docs/declutter-plan.md)的定價規則），可「套用為售價」
+   - 「查到的價格」輸入幾個價格（空格或逗號分隔）→ 自動算：去掉最貴的取中間價，再 +10% 留殺價空間（[儲藏室清空計畫](https://github.com/alicenoted/my-tools/blob/main/docs/declutter-plan.md)的定價規則），可「套用為售價」
 5. **上架**：複製標題、複製描述全文（含規格、品相、瑕疵照片對照、交易方式、照片說明、hashtag），或「📦 下載上架包」——一個 zip，內含 `00_商品圖.jpg`、依上架順序命名的照片、`上架資料.txt`。
 
 主畫面「③ 商品」右上的「匯出 CSV」：所有商品一個一列，可用 Excel／Google 試算表追蹤。底部「複製勾選」會複製「標題 售價」清單。
@@ -149,7 +122,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-打開 http://localhost:3000/photo 即可使用。
+打開 http://localhost:3000 即可使用。
 
 > 環境變數只在 server 端讀取（`app/api/*/route.ts`），不會暴露到瀏覽器。
 
@@ -187,15 +160,14 @@ app/
 ├── api/sync/photo/route.ts  # 跨裝置同步：上傳／下載照片
 ├── api/line/webhook/route.ts # LINE Bot：一張照片 → 可販售物品清單（呼叫 lib/recognize.ts）
 ├── globals.css              # Tailwind v4 入口
-├── (shell)/                 # 外層殼：側邊欄 + 各項目 iframe、首頁
-└── (embed)/embed/photo/
-    ├── page.tsx             # 主畫面與狀態：匯入 / 手動分組 / AI 分組佇列 / 辨識 / 複製
-    ├── useSync.ts           # 跨裝置同步（上傳、比對改動、合併、下載）
-    └── components/
-        ├── PhotoTile.tsx    # 照片縮圖（勾選 / 移除 / 放大 / 編號＋角色）
-        ├── ProductCard.tsx  # 商品卡（照片組 + 上架資料摘要）
-        ├── ListingEditor.tsx # 上架資料：照片對照、欄位、查價、商品圖、匯出
-        └── SyncPanel.tsx    # 同步開關、密語、狀態
+├── layout.tsx               # 頁面外框、分頁標題
+├── page.tsx                 # 主畫面與狀態：匯入 / 手動分組 / AI 分組佇列 / 辨識 / 複製
+├── useSync.ts               # 跨裝置同步（上傳、比對改動、合併、下載）
+└── components/
+    ├── PhotoTile.tsx        # 照片縮圖（勾選 / 移除 / 放大 / 編號＋角色）
+    ├── ProductCard.tsx      # 商品卡（照片組 + 上架資料摘要）
+    ├── ListingEditor.tsx    # 上架資料：照片對照、欄位、查價、商品圖、匯出
+    └── SyncPanel.tsx        # 同步開關、密語、狀態
 lib/
 ├── api.ts                   # POST + 429/5xx 指數退避重試
 ├── compress.ts              # 客戶端 resize + JPEG 壓縮 + base64
@@ -203,7 +175,6 @@ lib/
 ├── listing.ts               # 上架欄位選項、AI 合併、描述全文、查價網址、定價計算、CSV
 ├── product-image.ts         # 商品圖（canvas 1080×1080）
 ├── photo-store.ts           # 照片整理進度自動保存（IndexedDB）
-├── projects.ts              # 側邊欄與首頁共用的項目清單
 ├── recognize.ts             # Gemini prompt / schema / 呼叫（網頁與 LINE Bot 共用）
 ├── sync-doc.ts              # 同步資料格式、指紋、逐筆合併（前後端共用）
 ├── sync-server.ts           # 同步密語檢查、Vercel Blob 存取
@@ -231,7 +202,7 @@ lib/
 
 - **`GEMINI_API_KEY is not configured`**：`.env.local` 沒填或 dev server 沒重啟。
 - **圖片太大上傳失敗**：壓縮在 `lib/compress.ts`，可調整 `MAX_DIMENSION` / `JPEG_QUALITY`。
-- **Vercel 上 504（AI 分類）**：一批照片太多時回應會變慢，調小 `app/photo/page.tsx` 的 `GROUP_MAX_PER_CALL`。
+- **Vercel 上 504（AI 分類）**：一批照片太多時回應會變慢，調小 `app/page.tsx` 的 `GROUP_MAX_PER_CALL`。
 - **HEIC 照片顯示/讀取失敗**：Chrome 無法解碼 HEIC，請在手機設定改存 JPEG 或用 Safari。
 - **分組不準**：調整 `app/api/group/route.ts` 的 `PROMPT`；上架欄位或照片角色不準則調整 `lib/recognize.ts` 的 `PRODUCT_PROMPT`。
 - **同步顯示「伺服器還沒設定同步」**：Vercel 專案沒有連 Blob store（`BLOB_READ_WRITE_TOKEN`）或沒設 `SYNC_PASSPHRASE`，設好後要重新部署。

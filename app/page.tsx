@@ -10,7 +10,6 @@ import {
   saveMeta,
   savePhotoFiles,
 } from "@/lib/photo-store";
-import { reportBusy } from "@/lib/projects";
 import {
   emptyListing,
   formatPrice,
@@ -864,11 +863,6 @@ export default function Home() {
   const busy = grouping || recognizing || anyRunning;
   /** 未分類和商品都有東西時，寬螢幕左右並排（左：未分類，右：商品） */
   const split = pool.length > 0 && products.length > 0;
-
-  // 告訴外層側邊欄「背景執行中」，切到別的項目時會顯示轉圈
-  useEffect(() => {
-    reportBusy(busy);
-  }, [busy]);
 
   return (
     <main
