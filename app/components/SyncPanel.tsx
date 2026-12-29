@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { SyncStatus } from "../useSync";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { CloudIcon } from "./icons";
 import { btnPrimary, btnSecondary, btnText, inputCls } from "./ui";
 
@@ -23,6 +24,7 @@ export function SyncPanel({
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [confirmingOff, setConfirmingOff] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
 
   // 點外面或按 Esc 關閉
@@ -84,7 +86,8 @@ export function SyncPanel({
                 <button
                   type="button"
                   onClick={() => {
-                    if (window.confirm("關閉這台裝置的同步？\n這台和雲端的資料都會保留，之後再開啟會重新合併。")) onDisable();
+                    setOpen(false);
+                    setConfirmingOff(true);
                   }}
                   className={btnText}
                 >
@@ -127,6 +130,21 @@ export function SyncPanel({
             </form>
           )}
         </div>
+      )}
+
+      {confirmingOff && (
+        <ConfirmDialog
+          title="關閉這台裝置的同步？"
+          confirmLabel="關閉同步"
+          cancelLabel="繼續同步"
+          onConfirm={() => {
+            setConfirmingOff(false);
+            onDisable();
+          }}
+          onCancel={() => setConfirmingOff(false)}
+        >
+          <p>這台裝置和雲端的資料都會保留，之後再開啟會重新合併。</p>
+        </ConfirmDialog>
       )}
     </div>
   );

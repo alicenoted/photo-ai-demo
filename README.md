@@ -94,7 +94,7 @@
 
 - **什麼時候同步**：打開頁面、改動後約 6 秒、切回分頁（最多每分鐘一次）、每 5 分鐘，或按「立即同步」。
 - **合併方式**：以「每張照片／每件商品」為單位，較晚修改的那筆為準；兩台裝置改的是不同商品就都保留。同一件商品在兩台裝置同時改，後同步的會蓋過先同步的。
-- **刪除也會同步**：刪照片、拆散商品、「全部清除」都會同時刪掉其他裝置與雲端的資料（開啟同步時「全部清除」會先跳確認）。只想清這台裝置，先按「關閉」同步再清除。
+- **刪除也會同步**：刪照片、拆散商品、「全部清除」都會同時刪掉其他裝置與雲端的資料（「全部清除」會先跳確認；開啟同步時會提醒雲端也會刪除）。只想清這台裝置，先按「關閉」同步再清除。
 - **不同步的**：勾選狀態、「填完順便查行情」等個人設定、進行中的 AI 狀態。
 - **照片**：上傳最長邊 1600px 的 JPEG，一張只傳一次；另一台還沒上傳完的照片，會顯示「等其他裝置上傳完再下載」。
 - 密語換了，各裝置會被要求重新輸入。
@@ -179,10 +179,12 @@ app/
     ├── PricePlot.tsx        # 二手價分布圖與建議價
     ├── ui.ts、icons.tsx     # 共用樣式、圖示
     ├── ListingEditor.tsx    # 上架資料：照片對照、欄位、查價、商品圖、匯出
+    ├── ConfirmDialog.tsx    # 確認視窗（全部清除、關閉同步）
     └── SyncPanel.tsx        # 同步開關、密語、狀態
 lib/
 ├── api.ts                   # POST + 429/5xx 指數退避重試
 ├── compress.ts              # 客戶端 resize + JPEG 壓縮 + base64
+├── error-text.ts            # 原始錯誤 → 中文說明＋下一步（原文留在 console）
 ├── files.ts                 # 檔案、資料夾、拖放（遞迴展開資料夾）匯入
 ├── listing.ts               # 上架欄位選項、AI 合併、描述全文、查價網址、定價計算、CSV
 ├── product-image.ts         # 商品圖（canvas 1080×1080）
@@ -212,11 +214,11 @@ lib/
 
 ## 疑難排解
 
-- **`GEMINI_API_KEY is not configured`**：`.env.local` 沒填或 dev server 沒重啟。
+- **「AI 功能還沒設定」**：`.env.local` 沒填或 dev server 沒重啟。
 - **圖片太大上傳失敗**：壓縮在 `lib/compress.ts`，可調整 `MAX_DIMENSION` / `JPEG_QUALITY`。
 - **Vercel 上 504（AI 分類）**：一批照片太多時回應會變慢，調小 `app/page.tsx` 的 `GROUP_MAX_PER_CALL`。
 - **HEIC 照片顯示/讀取失敗**：Chrome 無法解碼 HEIC，請在手機設定改存 JPEG 或用 Safari。
 - **分組不準**：調整 `app/api/group/route.ts` 的 `PROMPT`；上架欄位或照片角色不準則調整 `lib/recognize.ts` 的 `PRODUCT_PROMPT`。
-- **同步顯示「伺服器還沒設定同步」**：Vercel 專案沒有連 Blob store（`BLOB_READ_WRITE_TOKEN`）或沒設 `SYNC_PASSPHRASE`，設好後要重新部署。
+- **同步顯示「同步功能還沒設定」**：Vercel 專案沒有連 Blob store（`BLOB_READ_WRITE_TOKEN`）或沒設 `SYNC_PASSPHRASE`，設好後要重新部署。
 - **同步顯示「密語不正確」**：和 `SYNC_PASSPHRASE` 不一致；改了環境變數要重新部署才生效。
 - **AI 查行情沒有價格**：Google 搜尋 grounding 需要 Gemini API 有開放搜尋工具（免費額度有每日上限）；查不到時仍可用平台按鈕手動查。
