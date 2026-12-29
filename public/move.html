@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>搬資料：舊網站</title>
+<link rel="stylesheet" href="/design-system/warm-journal/tokens.css">
+<style>
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 "Noto Sans TC",system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:40px 20px}
+h1{font-size:24px;margin:0 0 12px}
+button{font:inherit;font-weight:700;padding:12px 20px;border:0;border-radius:8px;background:var(--forest);color:var(--paper);cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+</style>
+</head>
+<body>
+<main>
+  <h1>把待辦搬到新網站</h1>
+  <p id="found"></p>
+  <p>每台用過待辦的裝置各按一次。只會複製，這裡的資料不會刪除；重複按也不會多出重複的項目。</p>
+  <button id="go" type="button">搬到新網站</button>
+  <p id="msg" role="status"></p>
+</main>
+<script>
+"use strict";
+// 新網站（alicenoted/my-tools）的網址，結尾不要加斜線
+const NEW_ORIGIN = "";
+const $ = id => document.getElementById(id);
+function read(key, empty) {
+  const raw = localStorage.getItem(key);
+  return raw ? JSON.parse(raw) : empty;
+}
+function collect() {
+  const todos = read("todo-app:items:v1", []);
+  const classic = read("mytodo.v1", { tasks: [] }).tasks;
+  if (!Array.isArray(todos) || !Array.isArray(classic)) throw new Error("format");
+  return { todos, classic, inbox: localStorage.getItem("todo-app:inbox:v1") || "" };
+}
+let win = null;
+try {
+  const d = collect();
+  $("found").textContent = `這個瀏覽器裡有：我的 Todo ${d.todos.length} 筆、舊版待辦 ${d.classic.length} 筆${d.inbox.trim() ? "、收件匣文字" : ""}。`;
+} catch {
+  $("found").textContent = "讀不出這個瀏覽器裡的待辦資料，請把這個畫面截圖給 Claude。";
+  $("go").disabled = true;
+}
+if (!NEW_ORIGIN) {
+  $("go").disabled = true;
+  $("msg").textContent = "新網站還沒準備好。";
+}
+$("go").addEventListener("click", () => {
+  win = window.open(NEW_ORIGIN + "/import.html", "_blank");
+  $("msg").textContent = win ? "已打開新網站，請到新分頁按「放進新網站」。" : "瀏覽器擋住了新分頁，請允許彈出視窗後再按一次。";
+});
+window.addEventListener("message", e => {
+  if (!win || e.origin !== NEW_ORIGIN || e.source !== win) return;
+  if (e.data && e.data.type === "my-tools-import-ready") {
+    win.postMessage({ type: "my-tools-import", ...collect() }, NEW_ORIGIN);
+  }
+});
+</script>
+</body>
+</html>
