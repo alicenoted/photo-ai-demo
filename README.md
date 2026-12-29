@@ -9,7 +9,6 @@
 網址：https://photo-ai-demo.vercel.app （舊的 `/photo` 會自動轉到首頁）
 
 > 待辦、專案優先順序、離職 Checklist 已搬到 [alicenoted/my-tools](https://github.com/alicenoted/my-tools)（https://my-tools-amber-pi.vercel.app ）。
-> `public/move.html` 用來把瀏覽器裡的待辦資料搬過去；`public/apps/todo-classic/` 暫時保留，讓從 iPhone 主畫面圖示開啟的人還能匯出備份。
 > LINE Bot（傳照片給 Bot 辨識）也在這裡，見 [docs/line-bot.md](docs/line-bot.md)。
 
 ## 流程
