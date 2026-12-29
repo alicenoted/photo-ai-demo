@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { postJsonWithRetry } from "@/lib/api";
+import { friendlyError } from "@/lib/error-text";
 import {
   CATEGORIES,
   CONDITIONS,
@@ -43,8 +44,6 @@ const IMAGE_OPTS_KEY = "photo-demo:productImageOptions";
 
 const inputCls =
   "w-full rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500";
-
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function loadImageOptions(): ProductImageOptions {
   const fallback: ProductImageOptions = { layout: "collage", showPrice: true, accent: ACCENTS[0].value };
@@ -222,7 +221,7 @@ export function ListingEditor({
       });
       if (pid === product.id) setAiPrice(res);
     } catch (e) {
-      setAiPriceErr(errMsg(e));
+      setAiPriceErr(friendlyError(e, "ai"));
     } finally {
       setAiPriceBusy(false);
     }
@@ -282,7 +281,7 @@ export function ListingEditor({
           imgUrlRef.current = URL.createObjectURL(blob);
           setImgUrl(imgUrlRef.current);
         })
-        .catch((e) => !cancelled && setImgErr(errMsg(e)));
+        .catch((e) => !cancelled && setImgErr(friendlyError(e, "image")));
     }, 500);
     return () => {
       cancelled = true;
@@ -304,7 +303,7 @@ export function ListingEditor({
       const blob = imgBlobRef.current ?? (await renderProductImage(photos, listing, imgOpts));
       downloadBlob(blob, `${baseName}_商品圖.jpg`);
     } catch (e) {
-      setImgErr(errMsg(e));
+      setImgErr(friendlyError(e, "image"));
     }
   };
 

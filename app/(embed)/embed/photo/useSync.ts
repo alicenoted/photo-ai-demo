@@ -12,6 +12,7 @@
 // 什麼時候同步：打開頁面、改動後 6 秒、切回這個分頁（最多每分鐘一次）、每 5 分鐘、按「立即同步」。
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { friendlyError } from "@/lib/error-text";
 import {
   clearSyncState,
   deletePhotoFile,
@@ -340,7 +341,7 @@ export function useSync({
           setStatus((s) => ({
             ...s,
             phase: "error",
-            message: e instanceof Error ? e.message : String(e),
+            message: friendlyError(e, "sync"),
           }));
         }
       } finally {
@@ -401,7 +402,7 @@ export function useSync({
       try {
         await api("/api/sync/state", {}, k);
       } catch (e) {
-        return e instanceof Error ? e.message : String(e);
+        return friendlyError(e, "sync", "無法開啟同步。請稍後再試一次。");
       }
       window.localStorage.setItem(SYNC_KEY_STORAGE, k);
       keyRef.current = k;

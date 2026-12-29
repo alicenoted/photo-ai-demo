@@ -47,7 +47,7 @@ export async function POST(request: Request) {
       await store.deletePhotos(gone).catch(() => {});
       return Response.json({ doc: merged, wrote: true });
     }
-    return Response.json({ error: "同步衝突，請稍後再試" }, { status: 409 });
+    return Response.json({ error: "其他裝置正在同步。請稍後按「立即同步」再試。" }, { status: 409 });
   } catch (e) {
     return syncError(e);
   }

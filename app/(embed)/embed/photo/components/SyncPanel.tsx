@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { SyncStatus } from "../useSync";
+import { ConfirmDialog } from "./ConfirmDialog";
 
 /** 跨裝置同步：開啟（輸入密語）、狀態、立即同步、關閉 */
 export function SyncPanel({
@@ -21,6 +22,7 @@ export function SyncPanel({
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [confirmingOff, setConfirmingOff] = useState(false);
 
   if (!enabled) {
     return (
@@ -122,13 +124,25 @@ export function SyncPanel({
       </button>
       <button
         type="button"
-        onClick={() => {
-          if (window.confirm("關閉這台裝置的同步？\n這台和雲端的資料都會保留，之後再開啟會重新合併。")) onDisable();
-        }}
+        onClick={() => setConfirmingOff(true)}
         className="text-xs text-neutral-500 underline"
       >
         關閉
       </button>
+      {confirmingOff && (
+        <ConfirmDialog
+          title="關閉這台裝置的同步？"
+          confirmLabel="關閉同步"
+          cancelLabel="繼續同步"
+          onConfirm={() => {
+            setConfirmingOff(false);
+            onDisable();
+          }}
+          onCancel={() => setConfirmingOff(false)}
+        >
+          <p>這台裝置和雲端的資料都會保留，之後再開啟會重新合併。</p>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

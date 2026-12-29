@@ -127,7 +127,7 @@ export function ProductCard({
         ) : infoStatus === "running" ? (
           <span className="text-blue-600 animate-pulse">AI 看照片填上架資料中…</span>
         ) : infoStatus === "error" ? (
-          <span className="text-red-600 text-xs truncate" title={product.infoError}>
+          <span className="text-red-600 text-xs">
             AI 填寫失敗：{product.infoError}
           </span>
         ) : (
