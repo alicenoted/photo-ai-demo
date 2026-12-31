@@ -26,8 +26,8 @@ export const productTitle = (p: Product) =>
 
 /** 整批查價的進度 */
 export interface PriceBatch {
-  /** stopping：按了停止，等目前這件查完；paused：停下來了，還有 rest 沒查 */
-  phase: "running" | "stopping" | "paused" | "done";
+  /** paused：停下來了，還有 rest 沒查 */
+  phase: "running" | "paused" | "done";
   done: number;
   total: number;
   rest: string[];
@@ -96,7 +96,7 @@ export function ProductList({
   const count = named.filter((p) => checked.has(p.id)).length;
   const allOn = named.length > 0 && count === named.length;
 
-  const pricing = priceBatch?.phase === "running" || priceBatch?.phase === "stopping";
+  const pricing = priceBatch?.phase === "running";
 
   const copy = async () => {
     if (!(await onCopyChecked())) return;
@@ -118,7 +118,7 @@ export function ProductList({
           disabled={recognizing || pricing || pendingCount === 0}
           className={`${btnPrimary} w-full lg:!bg-surface lg:!text-ink lg:border lg:border-edge`}
         >
-          {recognizing ? "AI 填寫中…" : pendingCount === 0 ? "AI 都填過了" : `AI 填寫 ${pendingCount} 件`}
+          {recognizing ? "AI 填寫中…" : pendingCount === 0 ? "資料都填過了" : `AI 看照片填資料 ${pendingCount} 件`}
         </button>
         <label
           className={checkRow}
@@ -138,14 +138,13 @@ export function ProductList({
             className={`${btnSecondary} w-full mt-1`}
             title="上網查官方原定價、新品價、二手行情，填入空白的參考價和查價筆記；售價不會動。每件約 10–20 秒，頁面要開著。"
           >
-            {unpricedCount === 0 ? "沒有待查價的商品" : `AI 查價 ${unpricedCount} 件`}
+            {unpricedCount === 0 ? "沒有待查價的商品" : `AI 上網查價 ${unpricedCount} 件`}
           </button>
         )}
         {priceBatch && (
           <div className="mt-1 rounded-xl border border-line bg-surface p-3 text-sm flex flex-col gap-2">
             <p role="status" className="font-medium">
               {priceBatch.phase === "running" && `查價中 ${priceBatch.done + 1}／${priceBatch.total}`}
-              {priceBatch.phase === "stopping" && "這件查完就停…"}
               {priceBatch.phase === "paused" && `已暫停，還有 ${priceBatch.rest.length} 件沒查`}
               {priceBatch.phase === "done" && `查完 ${priceBatch.total - priceBatch.failed.length} 件`}
               {priceBatch.failed.length > 0 && <span className="text-flaw">，{priceBatch.failed.length} 件失敗</span>}
@@ -155,7 +154,7 @@ export function ProductList({
             </div>
             <div className="flex flex-wrap items-center gap-x-1">
               {pricing && (
-                <button type="button" onClick={onPriceStop} disabled={priceBatch.phase === "stopping"} className={btnText}>
+                <button type="button" onClick={onPriceStop} className={btnText}>
                   停止
                 </button>
               )}
