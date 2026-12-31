@@ -3,7 +3,7 @@
  * 原始內容印到 console，方便查問題。
  */
 
-import { isModelGone } from "@/lib/api";
+import { isModelGone, isSearchQuota } from "@/lib/api";
 
 export type ErrorContext = "ai" | "sync" | "image";
 
@@ -45,6 +45,9 @@ export function friendlyError(
 
   if (NETWORK.test(raw)) return "連不上伺服器。請檢查網路後再試一次。";
   const rules = context === "ai" ? AI_RULES : context === "sync" ? SYNC_RULES : [];
+  if (context === "ai" && isSearchQuota(raw)) {
+    return "上網查價的 Google 搜尋額度用完了，或這把金鑰沒有開放。換模型沒有用，請到 Google AI Studio 查看用量或開啟付費；也可以先用各平台的搜尋按鈕查價。";
+  }
   if (context === "ai" && isModelGone(raw)) return "這個 AI 模型已經不能用了。請換一個模型再試。";
   for (const [pattern, text] of rules) if (pattern.test(raw)) return text;
 
