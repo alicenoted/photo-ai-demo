@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI, Type } from "@google/genai";
+import { Type } from "@google/genai";
+import { geminiClient, lowTemperature, MissingApiKeyError, resolveModel } from "@/lib/gemini";
 import type { GroupRequestBody, GroupResponseBody } from "@/lib/types";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const MAX_IMAGES = 40;
 
@@ -56,14 +57,6 @@ function normalizeGroups(raw: number[][], n: number): number[][] {
 }
 
 export async function POST(request: Request) {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    return NextResponse.json(
-      { error: "GEMINI_API_KEY is not configured on the server" },
-      { status: 500 }
-    );
-  }
-
   let body: GroupRequestBody;
   try {
     body = (await request.json()) as GroupRequestBody;
@@ -94,14 +87,15 @@ export async function POST(request: Request) {
   });
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = geminiClient();
+    const model = resolveModel(body.model);
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model,
       contents: [{ role: "user", parts }],
       config: {
         responseMimeType: "application/json",
         responseSchema,
-        temperature: 0.1,
+        ...lowTemperature(model, 0.1),
       },
     });
 
@@ -120,6 +114,9 @@ export async function POST(request: Request) {
     );
     return NextResponse.json({ groups } satisfies GroupResponseBody);
   } catch (error) {
+    if (error instanceof MissingApiKeyError) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
     const message = error instanceof Error ? error.message : "Unknown error";
     return NextResponse.json(
       { error: `Grouping failed: ${message}` },

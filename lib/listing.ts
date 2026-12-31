@@ -463,6 +463,39 @@ export function priceNoteText(r: PriceLookupResult, query: string): string {
     .join("\n");
 }
 
+export interface NotedAiPrice {
+  low: number | null;
+  high: number | null;
+  suggested: number | null;
+}
+
+/** 從查價筆記讀回最近一次 AI 行情（格式見 priceNoteText）；沒查過回傳 null */
+export function latestAiPrice(priceNote: string): NotedAiPrice | null {
+  const start = priceNote.lastIndexOf("【AI 行情 ");
+  if (start < 0) return null;
+  const line = priceNote.slice(start).split("\n")[1] ?? "";
+  // 什麼價格都沒查到時，第二行直接是摘要
+  const prices = /^(原定價 \$|目前新品 \$|已停產|二手 |建議 \$)/.test(line) ? line : "";
+  const num = (re: RegExp) => Number(prices.match(re)?.[1]) || null;
+  return {
+    low: num(/二手 \$(\d+)/),
+    high: num(/二手 [^–]*–\$(\d+)/),
+    suggested: num(/建議 \$(\d+)/),
+  };
+}
+
+/** 二手區間的顯示文字，例如「$600–$900」 */
+export function rangeText(p: { low: number | null; high: number | null }): string {
+  if (!p.low && !p.high) return "";
+  return `${p.low ? formatPrice(String(p.low)) : "?"}–${p.high ? formatPrice(String(p.high)) : "?"}`;
+}
+
+/** 還沒查過價、而且已經有品名可以查的商品 */
+export function needsPrice(l: Listing | undefined): boolean {
+  if (!l || !searchQuery(l).trim()) return false;
+  return !latestAiPrice(l.priceNote) && !l.officialPrice && !l.newPrice && !l.discontinued && !l.priceRefs.trim();
+}
+
 /** 參考價欄位的新值（官方原定價＋年份、目前新品價＋查詢日期、停產） */
 export function priceRefFields(r: PriceLookupResult): Partial<Listing> {
   const out: Partial<Listing> = {};
@@ -479,7 +512,7 @@ export function priceRefFields(r: PriceLookupResult): Partial<Listing> {
 }
 
 /**
- * 「填完順便查行情」的結果寫回上架資料：
+ * 「填完順便查行情」和整批查價的結果寫回上架資料：
  * 參考價只填空白、你沒改過的欄位；查價筆記附加在後面。售價不動，留給你決定。
  */
 export function applyAutoPrice(

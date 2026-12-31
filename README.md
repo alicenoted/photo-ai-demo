@@ -3,7 +3,7 @@
 「批次匯入商品照片 → 分組成商品（手動 / AI）→ AI 填上架資料 → 查行情、做商品圖 → 上架」的網頁工具。
 
 - **框架**：Next.js 15（App Router）+ TypeScript + Tailwind CSS v4
-- **AI**：Google Gemini `gemini-2.5-flash`（Vision，JSON 結構化輸出）
+- **AI**：Google Gemini（Vision，JSON 結構化輸出），預設 `gemini-2.5-flash`，可在頁首換模型
 - **部署目標**：Vercel
 
 網址：https://photo-ai-demo.vercel.app （舊的 `/photo` 會自動轉到首頁）
@@ -19,6 +19,7 @@
 - **商品**：電腦版左邊是商品清單（看得到每件還缺什麼），右邊是目前這件，分「資料與價格」「上架」兩頁；手機版先看清單，點進去後分「資料」「價格」「上架」三頁。
 - 照片編號（第幾張）在分組、品相說明、商品圖、下載檔名都是同一組；瑕疵一律橘色。
 - 右上角是跨裝置同步的狀態，點開可設定。
+- 頁首的「AI 模型」選單：AI 分類、填資料、查價都用選到的模型，設定記在這台裝置。清單直接問 Google 這把金鑰能用哪些，不寫死。額度用完或模型停用時會跳出提示，可以直接換；不會自動換。
 - 顏色定義在 `app/globals.css`，按鈕、輸入框樣式在 `app/components/ui.ts`；深色模式跟著系統設定。
 
 ## 流程
@@ -60,6 +61,10 @@
 - 售價、購入時間、原價、交易方式、面交地點只有賣家知道，AI 不填。
 - **填完順便查行情**（勾選框，預設關閉，設定記在瀏覽器）：每件填完後，用 AI 認出的品牌型號上網查官方原定價（含年份）、目前新品價、二手行情，填入「空白」的參考價欄位、附加到查價筆記；售價不會動。
   - 分開查的好處：AI 偶爾會認錯型號，先確認型號再查價比較準；查價每件多 10–20 秒，也會用掉 Google 搜尋的每日額度。大量處理時建議關掉，確認型號後再逐件查。
+- **整批查價**：商品清單的「AI 查價 N 件」會查所有已有品名、還沒查過價的商品；也可以按「勾選商品」只查選到的（查過的會重查）。
+  - 一件一件排隊查，每件約 10–20 秒，頁面要開著。可以停止，再按「接著查」。
+  - 單件失敗會跳過，最後可以「重試失敗的」；額度用完會整批暫停，換模型後「接著查」。
+  - 結果和「填完順便查行情」一樣，填入空白的參考價、附加到查價筆記，售價不會動。清單會顯示二手行情和建議價，可以一次套用到還沒填售價的商品。
 - 商品的照片組成改變時，商品會回到「待 AI 填寫」，但已填的上架資料會保留。
 
 ### ④ 上架資料（「商品」區）
@@ -81,7 +86,7 @@
    - 「查到的二手價」輸入幾個價格（空格或逗號分隔）→ 排成一條線並自動算：去掉最貴的取中間價，再 +10% 留殺價空間（[儲藏室清空計畫](https://github.com/alicenoted/my-tools/blob/main/docs/declutter-plan.md)的定價規則），按「套用」填入售價；空心點是去掉不算的最貴一筆
 5. **上架**：複製標題、複製描述全文（含規格、品相、瑕疵照片對照、交易方式、照片說明、hashtag），或「下載上架包」——一個 zip，內含 `00_商品圖.jpg`、依上架順序命名的照片、`上架資料.txt`。
 
-商品清單下方的「匯出 CSV」：所有商品一個一列，可用 Excel／Google 試算表追蹤。「複製清單」可勾選商品，複製「標題 售價」清單。
+商品清單下方的「匯出 CSV」：所有商品一個一列，可用 Excel／Google 試算表追蹤。「勾選商品」可一次查價，或複製「標題 售價」清單。
 
 ### 自動保存
 
@@ -115,7 +120,8 @@
 
 1. 開啟 [Google AI Studio](https://aistudio.google.com/app/apikey)。
 2. 用 Google 帳號登入，點 **Create API Key**，複製產出的字串。
-3. 該 key 對 `gemini-2.5-flash` 有免費額度，足以測試。
+3. 免費額度依模型而不同，到 AI Studio 可以看到這把 key 的用量。
+4. 想改預設模型（LINE Bot 也會跟著改），設環境變數 `GEMINI_MODEL`，例如 `gemini-2.5-flash-lite`。
 
 ## 本機跑起來
 
@@ -165,6 +171,7 @@ app/
 ├── api/group/route.ts       # 階段 2：多張照片 → 依「同一件商品」分組（只回傳 index 分組）
 ├── api/recognize/route.ts   # 階段 3：同一商品的多張照片 → 上架欄位 + 每張照片角色（呼叫 lib/recognize.ts）
 ├── api/price/route.ts       # AI 上網查二手行情（Gemini + Google 搜尋）
+├── api/models/route.ts      # 「AI 模型」選單：這把金鑰目前能用的模型
 ├── api/sync/state/route.ts  # 跨裝置同步：讀取／合併同步資料
 ├── api/sync/photo/route.ts  # 跨裝置同步：上傳／下載照片
 ├── api/line/webhook/route.ts # LINE Bot：一張照片 → 可販售物品清單（呼叫 lib/recognize.ts）
@@ -173,9 +180,10 @@ app/
 ├── page.tsx                 # 主畫面與狀態：匯入 / 手動分組 / AI 分組佇列 / 辨識 / 複製
 ├── useSync.ts               # 跨裝置同步（上傳、比對改動、合併、下載）
 └── components/
+    ├── ModelPicker.tsx      # AI 模型選單
     ├── PhotoTile.tsx        # 照片縮圖（勾選 / 移除 / 放大 / 編號＋角色）
     ├── ProductCard.tsx      # 「照片」區的一件商品（照片組、移入、拆散）
-    ├── ProductList.tsx      # 「商品」區的清單（狀態、AI 填寫、複製清單、CSV）
+    ├── ProductList.tsx      # 「商品」區的清單（狀態、AI 填寫、整批查價、複製清單、CSV）
     ├── PricePlot.tsx        # 二手價分布圖與建議價
     ├── ui.ts、icons.tsx     # 共用樣式、圖示
     ├── ListingEditor.tsx    # 上架資料：照片對照、欄位、查價、商品圖、匯出
@@ -186,6 +194,7 @@ lib/
 ├── compress.ts              # 客戶端 resize + JPEG 壓縮 + base64
 ├── error-text.ts            # 原始錯誤 → 中文說明＋下一步（原文留在 console）
 ├── files.ts                 # 檔案、資料夾、拖放（遞迴展開資料夾）匯入
+├── gemini.ts                # 金鑰、模型選擇、可用模型清單（伺服器用）
 ├── listing.ts               # 上架欄位選項、AI 合併、描述全文、查價網址、定價計算、CSV
 ├── product-image.ts         # 商品圖（canvas 1080×1080）
 ├── photo-store.ts           # 照片整理進度自動保存（IndexedDB）
@@ -221,4 +230,5 @@ lib/
 - **分組不準**：調整 `app/api/group/route.ts` 的 `PROMPT`；上架欄位或照片角色不準則調整 `lib/recognize.ts` 的 `PRODUCT_PROMPT`。
 - **同步顯示「同步功能還沒設定」**：Vercel 專案沒有連 Blob store（`BLOB_READ_WRITE_TOKEN`）或沒設 `SYNC_PASSPHRASE`，設好後要重新部署。
 - **同步顯示「密語不正確」**：和 `SYNC_PASSPHRASE` 不一致；改了環境變數要重新部署才生效。
+- **換了模型還是說額度用完**：免費額度不一定每個模型分開算，Google 搜尋（查價用）的次數也可能共用，到 AI Studio 看用量。
 - **AI 查行情沒有價格**：Google 搜尋 grounding 需要 Gemini API 有開放搜尋工具（免費額度有每日上限）；查不到時仍可用平台按鈕手動查。

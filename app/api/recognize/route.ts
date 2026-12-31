@@ -1,13 +1,10 @@
 import { NextResponse } from "next/server";
-import {
-  recognizeProduct,
-  MissingApiKeyError,
-  EmptyModelResponseError,
-} from "@/lib/recognize";
+import { EmptyModelResponseError, MissingApiKeyError, resolveModel } from "@/lib/gemini";
+import { recognizeProduct } from "@/lib/recognize";
 import type { RecognizeRequestBody, RecognizeResponseBody } from "@/lib/types";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 /** 同一件商品的多張照片 → 商品資訊 + 上架欄位 + 每張照片的角色。辨識邏輯在 lib/recognize.ts（與 LINE Bot 共用）。 */
 export async function POST(request: Request) {
@@ -24,7 +21,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await recognizeProduct(images);
+    const result = await recognizeProduct(images, resolveModel(body.model));
     return NextResponse.json(result satisfies RecognizeResponseBody);
   } catch (error) {
     if (error instanceof MissingApiKeyError) {

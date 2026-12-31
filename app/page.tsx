@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compressImage, type CompressedImage } from "@/lib/compress";
-import { postJsonWithRetry } from "@/lib/api";
+import { isModelIssue, postJsonWithRetry } from "@/lib/api";
 import { friendlyError } from "@/lib/error-text";
 import {
   clearWorkspace,
@@ -17,7 +17,9 @@ import {
   listingsCsv,
   loadSellerDefaults,
   applyAutoPrice,
+  latestAiPrice,
   mergeAiListing,
+  needsPrice,
   normalizeListing,
   searchQuery,
 } from "@/lib/listing";
@@ -32,6 +34,7 @@ import {
 import type {
   GroupResponseBody,
   Listing,
+  ModelsResponseBody,
   Photo,
   PhotoRole,
   PriceResponseBody,
@@ -42,9 +45,10 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ListingEditor } from "./components/ListingEditor";
 import { SyncPanel } from "./components/SyncPanel";
 import { syncKeyEnabled, useSync } from "./useSync";
+import { ModelPicker } from "./components/ModelPicker";
 import { PhotoTile } from "./components/PhotoTile";
 import { ProductCard } from "./components/ProductCard";
-import { ProductList, productTitle } from "./components/ProductList";
+import { ProductList, productTitle, type PriceBatch } from "./components/ProductList";
 import { CameraIcon, FolderIcon, GridIcon, ImageIcon, ListIcon, NextIcon } from "./components/icons";
 import { btnPrimary, btnSecondary, btnText, checkRow } from "./components/ui";
 
@@ -62,6 +66,7 @@ const RECOG_MAX_PHOTOS = 10;
 
 const AUTO_GROUP_KEY = "photo-demo:autoGroupOnImport";
 const AUTO_PRICE_KEY = "photo-demo:autoPriceAfterAi";
+const AI_MODEL_KEY = "photo-demo:aiModel";
 
 let seq = 0;
 const newId = (prefix: string) =>
@@ -114,6 +119,12 @@ export default function Home() {
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
   const [recognizing, setRecognizing] = useState(false);
+  /** 選的 AI 模型；空字串 = 伺服器預設 */
+  const [model, setModel] = useState("");
+  const [modelInfo, setModelInfo] = useState<ModelsResponseBody | null>(null);
+  /** 模型額度用完或停用：顯示提示，直接在上面換模型 */
+  const [modelIssue, setModelIssue] = useState<string | null>(null);
+  const [priceBatch, setPriceBatch] = useState<PriceBatch | null>(null);
   const [zoomId, setZoomId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -130,6 +141,8 @@ export default function Home() {
   const productsRef = useRef<Product[]>([]);
   const autoGroupRef = useRef(false);
   const autoPriceRef = useRef(false);
+  const modelRef = useRef("");
+  const stopPriceRef = useRef(false);
   const groupingIdsRef = useRef<Set<string>>(new Set());
   const groupChainRef = useRef<Promise<void>>(Promise.resolve());
   const compressCacheRef = useRef(new Map<string, Promise<CompressedImage>>());
@@ -148,6 +161,41 @@ export default function Home() {
     const price = window.localStorage.getItem(AUTO_PRICE_KEY) === "1";
     autoPriceRef.current = price;
     setAutoPrice(price);
+    modelRef.current = window.localStorage.getItem(AI_MODEL_KEY) ?? "";
+    setModel(modelRef.current);
+  }, []);
+
+  // ---------- AI 模型（分組、填資料、查價共用）----------
+
+  const loadModels = useCallback(async () => {
+    try {
+      const res = await fetch("/api/models");
+      if (res.ok) setModelInfo((await res.json()) as ModelsResponseBody);
+    } catch {
+      // 讀不到清單就繼續用預設模型
+    }
+  }, []);
+  useEffect(() => {
+    loadModels();
+  }, [loadModels]);
+
+  const changeModel = useCallback((id: string) => {
+    modelRef.current = id;
+    setModel(id);
+    setModelIssue(null);
+    window.localStorage.setItem(AI_MODEL_KEY, id);
+  }, []);
+
+  /** 所有 AI 呼叫都走這裡：帶上選的模型；額度用完或模型停用時跳出換模型的提示 */
+  const askAi = useCallback(async <T,>(url: string, body: object): Promise<T> => {
+    const used = modelRef.current;
+    try {
+      return await postJsonWithRetry<T>(url, { ...body, model: used || undefined });
+    } catch (e) {
+      // 等待期間已經換了模型，就不用再提示
+      if (isModelIssue(e) && modelRef.current === used) setModelIssue(friendlyError(e, "ai"));
+      throw e;
+    }
   }, []);
 
   const changeAutoPrice = useCallback((on: boolean) => {
@@ -339,7 +387,7 @@ export default function Home() {
         const hasMore = idx < order.length;
 
         try {
-          const res = await postJsonWithRetry<GroupResponseBody>("/api/group", {
+          const res = await askAi<GroupResponseBody>("/api/group", {
             images: chunk.map((c) => ({
               data: c.img.base64,
               mimeType: c.img.mimeType,
@@ -367,10 +415,15 @@ export default function Home() {
         } catch (e) {
           setGroupError(friendlyError(e, "ai"));
           finishGrouping(chunk.map((c) => c.id));
+          // 額度用完：後面的批次也不會成功，照片留在未分類，換模型後再按一次
+          if (isModelIssue(e)) {
+            finishGrouping(order.slice(idx));
+            return;
+          }
         }
       }
     },
-    [commitAiGroups, finishGrouping, getCompressed, isUngrouped]
+    [askAi, commitAiGroups, finishGrouping, getCompressed, isUngrouped]
   );
 
   const enqueueGrouping = useCallback(
@@ -530,6 +583,7 @@ export default function Home() {
     setPhotoErrors({});
     setImportNote(null);
     setGroupError(null);
+    setPriceBatch(null);
     compressCacheRef.current.clear();
     clearWorkspace().catch(() => {});
   }, []);
@@ -674,7 +728,7 @@ export default function Home() {
    * overwrite=false 只填空白欄位；true 覆蓋 AI 填過的欄位。使用者改過的欄位與照片標記一律保留。
    */
   const recognizeOne = useCallback(
-    async (pid: string, overwrite: boolean) => {
+    async (pid: string, overwrite: boolean): Promise<"stop" | void> => {
       const prod = productsRef.current.find((p) => p.id === pid);
       if (!prod || prod.infoStatus === "running") return;
       // 只看有哪些照片，不看順序：處理期間調整排序不影響結果
@@ -699,7 +753,7 @@ export default function Home() {
           images.push({ data: img.base64, mimeType: img.mimeType });
           sentIds.push(id);
         }
-        const res = await postJsonWithRetry<RecognizeResponseBody>("/api/recognize", {
+        const res = await askAi<RecognizeResponseBody>("/api/recognize", {
           images,
         });
 
@@ -734,21 +788,25 @@ export default function Home() {
         }
       } catch (e) {
         update((p) => ({ ...p, infoStatus: "error", infoError: friendlyError(e, "ai") }));
+        if (isModelIssue(e)) return "stop";
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [getCompressed]
+    [askAi, getCompressed]
   );
 
-  /** 「填完順便查行情」：用 AI 認出的品牌型號查價，結果填入空白的參考價與查價筆記 */
-  const lookupPriceFor = async (pid: string, listing: Listing) => {
+  /**
+   * 「填完順便查行情」和整批查價：用品牌型號查價，結果填入空白的參考價與查價筆記。
+   * 回傳 stop：額度用完或模型停用，其他商品也不用再試。
+   */
+  const lookupPriceFor = async (pid: string, listing: Listing): Promise<"ok" | "error" | "stop"> => {
     const query = searchQuery(listing).trim();
-    if (!query) return;
+    if (!query) return "error";
     const setPrice = (fn: (p: Product) => Product) =>
       setProducts((prev) => prev.map((p) => (p.id === pid ? fn(p) : p)));
     setPrice((p) => ({ ...p, priceStatus: "running", priceError: undefined }));
     try {
-      const r = await postJsonWithRetry<PriceResponseBody>("/api/price", {
+      const r = await askAi<PriceResponseBody>("/api/price", {
         query,
         condition: listing.condition || undefined,
       });
@@ -762,8 +820,10 @@ export default function Home() {
           p.editedFields
         ),
       }));
+      return "ok";
     } catch (e) {
       setPrice((p) => ({ ...p, priceStatus: "error", priceError: friendlyError(e, "ai") }));
+      return isModelIssue(e) ? "stop" : "error";
     }
   };
 
@@ -776,10 +836,54 @@ export default function Home() {
     for (const pid of targets) {
       const prod = productsRef.current.find((p) => p.id === pid);
       if (!prod || !needsAi(prod)) continue;
-      await recognizeOne(pid, false);
+      // 額度用完：後面的也不會成功，先停下來等換模型
+      if ((await recognizeOne(pid, false)) === "stop") break;
     }
     setRecognizing(false);
   }, [recognizing, recognizeOne]);
+
+  // ---------- 整批查價 ----------
+
+  /** 一件一件查；失敗的跳過，額度用完或按停止就留下還沒查的 */
+  const runPriceBatch = async (ids: string[], before?: Pick<PriceBatch, "done" | "failed">) => {
+    if (ids.length === 0 || pricing) return;
+    stopPriceRef.current = false;
+    let done = before?.done ?? 0;
+    const failed = [...(before?.failed ?? [])];
+    const total = done + ids.length;
+    const report = (phase: PriceBatch["phase"], rest: string[]) =>
+      setPriceBatch({ phase, done, total, rest, failed: [...failed] });
+
+    for (let i = 0; i < ids.length; i++) {
+      if (stopPriceRef.current) return report("paused", ids.slice(i));
+      report("running", ids.slice(i));
+      const p = productsRef.current.find((x) => x.id === ids[i]);
+      const listing = normalizeListing(p?.listing);
+      // 查到一半被拆散的商品直接略過
+      if (p && listing) {
+        const result = await lookupPriceFor(p.id, listing);
+        if (result === "stop") return report("paused", ids.slice(i));
+        if (result === "error") failed.push(p.id);
+      }
+      done++;
+    }
+    report("done", []);
+  };
+
+  const stopPriceBatch = () => {
+    stopPriceRef.current = true;
+    setPriceBatch((b) => (b?.phase === "running" ? { ...b, phase: "stopping" } : b));
+  };
+
+  const pricing = priceBatch?.phase === "running" || priceBatch?.phase === "stopping";
+  const unpriced = products.filter((p) => needsPrice(p.listing));
+
+  /** 查到建議價、但還沒填售價的商品 */
+  const suggestible = products.flatMap((p) => {
+    const price = p.listing && !p.listing.price.trim() && latestAiPrice(p.listing.priceNote)?.suggested;
+    return price ? [{ id: p.id, price: String(price) }] : [];
+  });
+  const applySuggested = () => suggestible.forEach((s) => setListingField(s.id, "price", s.price));
 
   const exportCsv = useCallback(() => {
     const rows = productsRef.current.map((p) => ({
@@ -866,7 +970,7 @@ export default function Home() {
   const anyRunning = products.some(
     (p) => p.infoStatus === "running" || p.priceStatus === "running"
   );
-  const busy = grouping || recognizing || anyRunning;
+  const busy = grouping || recognizing || pricing || anyRunning;
   const photosView = view === "photos";
   const selecting = photosView && selectedCount > 0;
   /** 手機版打開某件商品時，頁首和分頁列讓位給商品自己的 */
@@ -888,13 +992,20 @@ export default function Home() {
   return (
     <div className="min-h-dvh">
       <header className={`bg-surface border-b border-line ${mobileEditing ? "hidden lg:block" : ""}`}>
-        <div className="mx-auto max-w-[1440px] px-4 lg:px-8 flex items-center gap-8 min-h-14">
-          <strong className="text-lg">二手拍上架</strong>
+        <div className="mx-auto max-w-[1440px] px-4 lg:px-8 flex items-center gap-3 lg:gap-8 min-h-14">
+          <strong className="text-lg whitespace-nowrap">二手拍上架</strong>
           <nav aria-label="主要" className="hidden lg:flex gap-6">
             {navItem("photos", "照片")}
             {navItem("products", "商品")}
           </nav>
-          <div className="ml-auto -mr-2">
+          <div className="ml-auto -mr-2 min-w-0 flex items-center gap-1 lg:gap-3">
+            {(model || modelInfo) && <span className="hidden lg:inline text-sm text-muted whitespace-nowrap">AI 模型</span>}
+            <ModelPicker
+              models={modelInfo?.models ?? []}
+              value={model || modelInfo?.defaultModel || ""}
+              onChange={changeModel}
+              className="flex-1 max-w-[210px]"
+            />
             <SyncPanel
               enabled={sync.enabled}
               status={sync.status}
@@ -905,6 +1016,33 @@ export default function Home() {
           </div>
         </div>
       </header>
+
+      {/* ---------- 模型額度用完：在哪一頁都看得到，直接換 ---------- */}
+      {modelIssue && (
+        <div
+          role="alert"
+          className="fixed z-50 top-3 inset-x-3 mx-auto max-w-[460px] rounded-xl border border-flaw bg-surface p-4 shadow-xl text-[15px] flex flex-col gap-3"
+        >
+          <p>{modelIssue}</p>
+          <div className="flex items-center gap-2">
+            {modelInfo ? (
+              <ModelPicker
+                models={modelInfo.models}
+                value={model || modelInfo.defaultModel}
+                onChange={changeModel}
+                className="flex-1"
+              />
+            ) : (
+              <button type="button" onClick={loadModels} className={`${btnSecondary} flex-1`}>
+                讀取可用的模型
+              </button>
+            )}
+            <button type="button" onClick={() => setModelIssue(null)} className={btnText}>
+              關閉
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ---------- 照片：匯入、分組 ---------- */}
       {photosView && (
@@ -1133,6 +1271,18 @@ export default function Home() {
                 onRecognizeAll={recognizeProducts}
                 autoPrice={autoPrice}
                 onAutoPrice={changeAutoPrice}
+                unpricedCount={unpriced.length}
+                priceBatch={priceBatch}
+                onPriceAll={() => runPriceBatch(unpriced.map((p) => p.id))}
+                onPriceChecked={() =>
+                  runPriceBatch(namedProducts.filter((p) => checkedProducts.has(p.id)).map((p) => p.id))
+                }
+                onPriceStop={stopPriceBatch}
+                onPriceResume={() => priceBatch && runPriceBatch(priceBatch.rest, priceBatch)}
+                onPriceRetry={() => priceBatch && runPriceBatch(priceBatch.failed)}
+                onPriceDismiss={() => setPriceBatch(null)}
+                suggestibleCount={suggestible.length}
+                onApplySuggested={applySuggested}
                 onExportCsv={exportCsv}
                 checked={checkedProducts}
                 onToggleChecked={toggleChecked}
@@ -1149,6 +1299,7 @@ export default function Home() {
                 onPhoto={updatePhoto}
                 onReorder={(ids) => reorderPhotos(current.id, ids)}
                 onAiFill={(overwrite) => recognizeOne(current.id, overwrite)}
+                askAi={askAi}
                 onPrev={currentIndex > 0 ? () => openEditor(products[currentIndex - 1].id) : undefined}
                 onNext={
                   currentIndex < products.length - 1 ? () => openEditor(products[currentIndex + 1].id) : undefined

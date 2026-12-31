@@ -3,6 +3,8 @@
  * 原始內容印到 console，方便查問題。
  */
 
+import { isModelGone } from "@/lib/api";
+
 export type ErrorContext = "ai" | "sync" | "image";
 
 const NETWORK = /failed to fetch|load failed|networkerror|network request failed/i;
@@ -13,7 +15,7 @@ const SERVER = /\b50[0-3]\b|overloaded|unavailable/i;
 const AI_RULES: [RegExp, string][] = [
   [/GEMINI_API_KEY is not configured/i, "AI 功能還沒設定。請到 Vercel 加入 GEMINI_API_KEY，再重新部署。"],
   [/API key not valid|API_KEY_INVALID|API key expired|PERMISSION_DENIED/i, "AI 金鑰無法使用。請到 Vercel 檢查 GEMINI_API_KEY，更新後重新部署。"],
-  [/\b429\b|RESOURCE_EXHAUSTED|quota/i, "AI 使用量已達上限。請過幾分鐘再試；如果還是不行，可能是今天的額度用完了，請明天再試。"],
+  [/\b429\b|RESOURCE_EXHAUSTED|quota/i, "這個 AI 模型的使用量已達上限。請換一個模型，或過幾分鐘再試。"],
   [/\b413\b|too large/i, "這批照片太大，傳不出去。請減少照片張數再試。"],
   [TIMEOUT, "AI 太久沒有回應。請再試一次，或減少照片張數。"],
   [/Empty response from model|JSON/i, "AI 這次沒有回傳完整結果。請再試一次。"],
@@ -43,6 +45,7 @@ export function friendlyError(
 
   if (NETWORK.test(raw)) return "連不上伺服器。請檢查網路後再試一次。";
   const rules = context === "ai" ? AI_RULES : context === "sync" ? SYNC_RULES : [];
+  if (context === "ai" && isModelGone(raw)) return "這個 AI 模型已經不能用了。請換一個模型再試。";
   for (const [pattern, text] of rules) if (pattern.test(raw)) return text;
 
   // 本來就寫給使用者看的中文訊息照原樣顯示；中文後面接英文原文或狀態碼的不算

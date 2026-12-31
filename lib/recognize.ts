@@ -3,22 +3,10 @@
 // - recognizeProduct：同一件商品的多張照片 → 商品資訊、上架欄位、每張照片的角色（網頁版用，app/api/recognize）
 // - recognizeImage：一張照片 → 畫面裡所有可販售物品的清單（LINE Bot 用，app/api/line/webhook）
 
-import { GoogleGenAI, Type } from "@google/genai";
+import { Type } from "@google/genai";
+import { DEFAULT_MODEL, EmptyModelResponseError, geminiClient, lowTemperature } from "@/lib/gemini";
 import { sanitizeAiListing, sanitizeRole } from "@/lib/listing";
 import type { AiPhotoLabel, ApiImage, Listing, ProductInfo } from "@/lib/types";
-
-const MODEL = "gemini-2.5-flash";
-
-export class MissingApiKeyError extends Error {}
-export class EmptyModelResponseError extends Error {}
-
-function client(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new MissingApiKeyError("GEMINI_API_KEY is not configured on the server");
-  }
-  return new GoogleGenAI({ apiKey });
-}
 
 // ---------------------------------------------------------------------------
 // 同一件商品的多張照片 → 商品資訊 + 上架欄位 + 每張照片的角色
@@ -99,11 +87,14 @@ export interface ProductRecognition {
   photos: AiPhotoLabel[];
 }
 
-export async function recognizeProduct(images: ApiImage[]): Promise<ProductRecognition> {
-  const ai = client();
+export async function recognizeProduct(
+  images: ApiImage[],
+  model = DEFAULT_MODEL
+): Promise<ProductRecognition> {
+  const ai = geminiClient();
   const sent = images.slice(0, MAX_PRODUCT_IMAGES);
   const response = await ai.models.generateContent({
-    model: MODEL,
+    model,
     contents: [
       {
         role: "user",
@@ -119,7 +110,7 @@ export async function recognizeProduct(images: ApiImage[]): Promise<ProductRecog
     config: {
       responseMimeType: "application/json",
       responseSchema: PRODUCT_RESPONSE_SCHEMA,
-      temperature: 0.2,
+      ...lowTemperature(model, 0.2),
     },
   });
 
@@ -226,11 +217,12 @@ export const RECOGNIZE_RESPONSE_SCHEMA = {
 /** 一張照片裡所有「具體、可獨立販售」的物品 */
 export async function recognizeImage(
   imageBase64: string,
-  mimeType: string
+  mimeType: string,
+  model = DEFAULT_MODEL
 ): Promise<ItemsInPhoto> {
-  const ai = client();
+  const ai = geminiClient();
   const response = await ai.models.generateContent({
-    model: MODEL,
+    model,
     contents: [
       {
         role: "user",
@@ -243,7 +235,7 @@ export async function recognizeImage(
     config: {
       responseMimeType: "application/json",
       responseSchema: RECOGNIZE_RESPONSE_SCHEMA,
-      temperature: 0.2,
+      ...lowTemperature(model, 0.2),
     },
   });
 
@@ -298,14 +290,18 @@ function todayTaipei(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date());
 }
 
-export async function lookupPrice(query: string, condition?: string): Promise<PriceLookup> {
-  const ai = client();
+export async function lookupPrice(
+  query: string,
+  condition?: string,
+  model = DEFAULT_MODEL
+): Promise<PriceLookup> {
+  const ai = geminiClient();
   const checkedAt = todayTaipei();
   const response = await ai.models.generateContent({
-    model: MODEL,
+    model,
     contents: [{ role: "user", parts: [{ text: PRICE_PROMPT(query, condition, checkedAt) }] }],
     // Google 搜尋 grounding 不能和 responseSchema 一起用，所以請模型自己輸出 JSON 再解析
-    config: { tools: [{ googleSearch: {} }], temperature: 0.2 },
+    config: { tools: [{ googleSearch: {} }], ...lowTemperature(model, 0.2) },
   });
 
   const text = response.text?.trim();
