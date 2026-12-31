@@ -26,8 +26,8 @@ export const productTitle = (p: Product) =>
 
 /** 整批查價的進度 */
 export interface PriceBatch {
-  /** stopping：按了停止，等目前這件查完；paused：停下來了，還有 rest 沒查 */
-  phase: "running" | "stopping" | "paused" | "done";
+  /** paused：停下來了，還有 rest 沒查 */
+  phase: "running" | "paused" | "done";
   done: number;
   total: number;
   rest: string[];
@@ -96,7 +96,7 @@ export function ProductList({
   const count = named.filter((p) => checked.has(p.id)).length;
   const allOn = named.length > 0 && count === named.length;
 
-  const pricing = priceBatch?.phase === "running" || priceBatch?.phase === "stopping";
+  const pricing = priceBatch?.phase === "running";
 
   const copy = async () => {
     if (!(await onCopyChecked())) return;
@@ -111,14 +111,14 @@ export function ProductList({
     <div className="flex flex-col gap-3">
       <h1 className="text-2xl font-bold lg:text-[17px] lg:font-semibold">商品 {products.length} 件</h1>
 
-      <div className="lg:order-2">
+      <div>
         <button
           type="button"
           onClick={onRecognizeAll}
           disabled={recognizing || pricing || pendingCount === 0}
           className={`${btnPrimary} w-full lg:!bg-surface lg:!text-ink lg:border lg:border-edge`}
         >
-          {recognizing ? "AI 填寫中…" : pendingCount === 0 ? "AI 都填過了" : `AI 填寫 ${pendingCount} 件`}
+          {recognizing ? "AI 填寫中…" : pendingCount === 0 ? "基本資料都填過了" : `AI 填商品基本資料 ${pendingCount} 件`}
         </button>
         <label
           className={checkRow}
@@ -138,14 +138,24 @@ export function ProductList({
             className={`${btnSecondary} w-full mt-1`}
             title="上網查官方原定價、新品價、二手行情，填入空白的參考價和查價筆記；售價不會動。每件約 10–20 秒，頁面要開著。"
           >
-            {unpricedCount === 0 ? "沒有待查價的商品" : `AI 查價 ${unpricedCount} 件`}
+            {unpricedCount === 0 ? "都查過價了" : `AI 上網查價 ${unpricedCount} 件`}
+          </button>
+        )}
+        {!picking && !pricing && (
+          <button
+            type="button"
+            onClick={() => setPicking(true)}
+            disabled={named.length === 0}
+            className={`${btnSecondary} w-full mt-2`}
+            title="只查勾選的商品，或複製「標題 售價」清單"
+          >
+            <ListIcon size={18} /> 勾選商品來查價或複製
           </button>
         )}
         {priceBatch && (
           <div className="mt-1 rounded-xl border border-line bg-surface p-3 text-sm flex flex-col gap-2">
             <p role="status" className="font-medium">
               {priceBatch.phase === "running" && `查價中 ${priceBatch.done + 1}／${priceBatch.total}`}
-              {priceBatch.phase === "stopping" && "這件查完就停…"}
               {priceBatch.phase === "paused" && `已暫停，還有 ${priceBatch.rest.length} 件沒查`}
               {priceBatch.phase === "done" && `查完 ${priceBatch.total - priceBatch.failed.length} 件`}
               {priceBatch.failed.length > 0 && <span className="text-flaw">，{priceBatch.failed.length} 件失敗</span>}
@@ -155,7 +165,7 @@ export function ProductList({
             </div>
             <div className="flex flex-wrap items-center gap-x-1">
               {pricing && (
-                <button type="button" onClick={onPriceStop} disabled={priceBatch.phase === "stopping"} className={btnText}>
+                <button type="button" onClick={onPriceStop} className={btnText}>
                   停止
                 </button>
               )}
@@ -189,7 +199,7 @@ export function ProductList({
         )}
       </div>
 
-      <ul className="rounded-xl border border-line bg-surface overflow-hidden lg:order-1 lg:border-0 lg:bg-transparent lg:rounded-none lg:overflow-visible lg:-mx-2.5 lg:flex lg:flex-col lg:gap-1">
+      <ul className="rounded-xl border border-line bg-surface overflow-hidden lg:border-0 lg:bg-transparent lg:rounded-none lg:overflow-visible lg:-mx-2.5 lg:flex lg:flex-col lg:gap-1">
         {products.map((p) => {
           const cover = photoById.get(p.photoIds[0]);
           const title = productTitle(p);
@@ -251,23 +261,30 @@ export function ProductList({
         })}
       </ul>
 
-      <div className="lg:order-3 lg:border-t lg:border-line lg:pt-2">
-        {picking ? (
-          <div className="flex flex-wrap items-center gap-x-1">
-            <button type="button" onClick={copy} disabled={count === 0} className={`${btnPrimary} !text-sm`}>
-              {copied ? "已複製" : `複製 ${count} 件`}
-            </button>
+      {picking && (
+        <>
+          {/* 手機：固定在分頁列上方，勾選時不用滑到清單最底下 */}
+          <div className="lg:hidden h-14" />
+          <div
+            role="group"
+            aria-label="勾選的商品"
+            className="fixed z-20 inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] px-4 py-2 bg-surface border-t border-line flex flex-wrap items-center gap-1.5 lg:sticky lg:bottom-0 lg:inset-x-auto lg:px-0"
+          >
             <button
               type="button"
               onClick={() => {
                 onPriceChecked();
                 setPicking(false);
+                window.scrollTo(0, 0);
               }}
               disabled={count === 0 || recognizing || pricing}
-              className={`${btnSecondary} !text-sm`}
-              title="查過的也會重查一次"
+              className={`${btnPrimary} !px-3 !text-sm`}
+              title="上網查勾選的商品；查過的也會重查一次"
             >
-              查價 {count} 件
+              AI 查價 {count} 件
+            </button>
+            <button type="button" onClick={copy} disabled={count === 0} className={`${btnSecondary} !px-3 !text-sm`}>
+              {copied ? "已複製" : "複製清單"}
             </button>
             <button type="button" onClick={onToggleAll} className={btnText}>
               {allOn ? "全不選" : "全選"}
@@ -276,28 +293,20 @@ export function ProductList({
               取消
             </button>
           </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setPicking(true)}
-              disabled={named.length === 0}
-              className={`${btnSecondary} !text-sm lg:!px-1 lg:!border-0 lg:!bg-transparent`}
-              title="勾選商品，一次查價或複製「標題 售價」清單"
-            >
-              <ListIcon size={18} /> 勾選商品
-            </button>
-            <button
-              type="button"
-              onClick={onExportCsv}
-              className={`${btnSecondary} !text-sm lg:!px-1 lg:!border-0 lg:!bg-transparent`}
-              title="一個商品一列，可以用 Excel／Google 試算表打開"
-            >
-              <DownloadIcon /> 匯出 CSV
-            </button>
-          </div>
-        )}
-      </div>
+        </>
+      )}
+      {!picking && (
+        <div className="lg:border-t lg:border-line lg:pt-2">
+          <button
+            type="button"
+            onClick={onExportCsv}
+            className={`${btnSecondary} w-full !text-sm lg:!border-0 lg:!bg-transparent`}
+            title="一個商品一列，可以用 Excel／Google 試算表打開"
+          >
+            <DownloadIcon /> 匯出 CSV
+          </button>
+        </div>
+      )}
     </div>
   );
 }

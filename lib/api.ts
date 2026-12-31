@@ -16,7 +16,9 @@ const isDailyLimit = (raw: string) => /PerDay|limit: 0\b/i.test(raw);
 export async function postJsonWithRetry<T>(
   url: string,
   body: unknown,
-  maxAttempts = 4
+  maxAttempts = 4,
+  /** 使用者按停止：中斷請求，也不再等著重試 */
+  signal?: AbortSignal
 ): Promise<T> {
   let lastError = "";
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -24,6 +26,7 @@ export async function postJsonWithRetry<T>(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal,
     });
 
     if (res.ok) return (await res.json()) as T;
@@ -38,7 +41,11 @@ export async function postJsonWithRetry<T>(
 
     const baseMs = isRateLimit ? 7000 : 1500;
     const backoffMs = baseMs * 2 ** (attempt - 1) + Math.random() * 1000;
-    await new Promise((r) => setTimeout(r, backoffMs));
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, backoffMs);
+      signal?.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+    });
+    signal?.throwIfAborted();
   }
   throw new Error(lastError || "Unknown error");
 }

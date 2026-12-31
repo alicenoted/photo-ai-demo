@@ -142,7 +142,7 @@ export default function Home() {
   const autoGroupRef = useRef(false);
   const autoPriceRef = useRef(false);
   const modelRef = useRef("");
-  const stopPriceRef = useRef(false);
+  const stopPriceRef = useRef<AbortController | null>(null);
   const groupingIdsRef = useRef<Set<string>>(new Set());
   const groupChainRef = useRef<Promise<void>>(Promise.resolve());
   const compressCacheRef = useRef(new Map<string, Promise<CompressedImage>>());
@@ -187,10 +187,10 @@ export default function Home() {
   }, []);
 
   /** 所有 AI 呼叫都走這裡：帶上選的模型；額度用完或模型停用時跳出換模型的提示 */
-  const askAi = useCallback(async <T,>(url: string, body: object): Promise<T> => {
+  const askAi = useCallback(async <T,>(url: string, body: object, signal?: AbortSignal): Promise<T> => {
     const used = modelRef.current;
     try {
-      return await postJsonWithRetry<T>(url, { ...body, model: used || undefined });
+      return await postJsonWithRetry<T>(url, { ...body, model: used || undefined }, undefined, signal);
     } catch (e) {
       // 等待期間已經換了模型，就不用再提示
       if (isModelIssue(e) && modelRef.current === used) setModelIssue(friendlyError(e, "ai"));
@@ -797,9 +797,13 @@ export default function Home() {
 
   /**
    * 「填完順便查行情」和整批查價：用品牌型號查價，結果填入空白的參考價與查價筆記。
-   * 回傳 stop：額度用完或模型停用，其他商品也不用再試。
+   * 回傳 stop：按了停止、額度用完或模型停用，其他商品先不查。
    */
-  const lookupPriceFor = async (pid: string, listing: Listing): Promise<"ok" | "error" | "stop"> => {
+  const lookupPriceFor = async (
+    pid: string,
+    listing: Listing,
+    signal?: AbortSignal
+  ): Promise<"ok" | "error" | "stop"> => {
     const query = searchQuery(listing).trim();
     if (!query) return "error";
     const setPrice = (fn: (p: Product) => Product) =>
@@ -809,7 +813,7 @@ export default function Home() {
       const r = await askAi<PriceResponseBody>("/api/price", {
         query,
         condition: listing.condition || undefined,
-      });
+      }, signal);
       setPrice((p) => ({
         ...p,
         priceStatus: "done",
@@ -822,6 +826,10 @@ export default function Home() {
       }));
       return "ok";
     } catch (e) {
+      if (signal?.aborted) {
+        setPrice((p) => ({ ...p, priceStatus: undefined }));
+        return "stop";
+      }
       setPrice((p) => ({ ...p, priceStatus: "error", priceError: friendlyError(e, "ai") }));
       return isModelIssue(e) ? "stop" : "error";
     }
@@ -847,7 +855,8 @@ export default function Home() {
   /** 一件一件查；失敗的跳過，額度用完或按停止就留下還沒查的 */
   const runPriceBatch = async (ids: string[], before?: Pick<PriceBatch, "done" | "failed">) => {
     if (ids.length === 0 || pricing) return;
-    stopPriceRef.current = false;
+    const stopper = new AbortController();
+    stopPriceRef.current = stopper;
     let done = before?.done ?? 0;
     const failed = [...(before?.failed ?? [])];
     const total = done + ids.length;
@@ -855,13 +864,13 @@ export default function Home() {
       setPriceBatch({ phase, done, total, rest, failed: [...failed] });
 
     for (let i = 0; i < ids.length; i++) {
-      if (stopPriceRef.current) return report("paused", ids.slice(i));
+      if (stopper.signal.aborted) return report("paused", ids.slice(i));
       report("running", ids.slice(i));
       const p = productsRef.current.find((x) => x.id === ids[i]);
       const listing = normalizeListing(p?.listing);
       // 查到一半被拆散的商品直接略過
       if (p && listing) {
-        const result = await lookupPriceFor(p.id, listing);
+        const result = await lookupPriceFor(p.id, listing, stopper.signal);
         if (result === "stop") return report("paused", ids.slice(i));
         if (result === "error") failed.push(p.id);
       }
@@ -870,12 +879,10 @@ export default function Home() {
     report("done", []);
   };
 
-  const stopPriceBatch = () => {
-    stopPriceRef.current = true;
-    setPriceBatch((b) => (b?.phase === "running" ? { ...b, phase: "stopping" } : b));
-  };
+  /** 立刻中斷正在查的那件；它會留在還沒查的清單裡，「接著查」時重查 */
+  const stopPriceBatch = () => stopPriceRef.current?.abort();
 
-  const pricing = priceBatch?.phase === "running" || priceBatch?.phase === "stopping";
+  const pricing = priceBatch?.phase === "running";
   const unpriced = products.filter((p) => needsPrice(p.listing));
 
   /** 查到建議價、但還沒填售價的商品 */
