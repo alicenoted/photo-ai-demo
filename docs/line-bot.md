@@ -56,4 +56,4 @@ Bot 會先回「正在分析圖片，請稍候...」，幾秒後回傳物品清�
 
 - **Verify 失敗**：確認兩個環境變數都已設定且有 Redeploy；網址最後是 `/api/line/webhook`。
 - **加好友沒有歡迎訊息、傳照片沒反應**：確認 **Use webhook** 有打開。
-- **回「分析失敗」**：多半是 Gemini 免費額度暫時用完，等一下再試；網頁版 用的是同一把 `GEMINI_API_KEY`。
+- **回「分析失敗」**：多半是 Gemini 免費額度暫時用完，等一下再試，或在 Vercel 用環境變數 `GEMINI_MODEL` 換模型；網頁版 用的是同一把 `GEMINI_API_KEY`。

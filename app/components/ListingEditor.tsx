@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { postJsonWithRetry } from "@/lib/api";
 import { friendlyError } from "@/lib/error-text";
 import {
   CATEGORIES,
@@ -12,6 +11,8 @@ import {
   SHIPPING_OPTIONS,
   emptyListing,
   formatPrice,
+  latestAiPrice,
+  rangeText,
   listingText,
   missingFields,
   normalizeListing,
@@ -77,6 +78,7 @@ export function ListingEditor({
   onPhoto,
   onReorder,
   onAiFill,
+  askAi,
   onPrev,
   onNext,
   onClose,
@@ -90,6 +92,8 @@ export function ListingEditor({
   onPhoto: (photoId: string, patch: { role?: PhotoRole; note?: string }) => void;
   onReorder: (photoIds: string[]) => void;
   onAiFill: (overwrite: boolean) => void;
+  /** 呼叫 AI 的 API，會帶上目前選的模型 */
+  askAi: <T>(url: string, body: object) => Promise<T>;
   onPrev?: () => void;
   onNext?: () => void;
   onClose: () => void;
@@ -188,6 +192,8 @@ export function ListingEditor({
   const q = (query ?? defaultQuery).trim();
   const refPrices = parsePrices(listing.priceRefs);
   const stats = priceStats(refPrices);
+  /** 查價筆記裡最近一次 AI 行情（整批查價的結果） */
+  const noted = latestAiPrice(listing.priceNote);
 
   const askAiPrice = async () => {
     if (!q || aiPriceBusy) return;
@@ -195,7 +201,7 @@ export function ListingEditor({
     setAiPriceErr(null);
     const pid = product.id;
     try {
-      const res = await postJsonWithRetry<PriceResponseBody>("/api/price", {
+      const res = await askAi<PriceResponseBody>("/api/price", {
         query: q,
         condition: listing.condition || undefined,
       });
@@ -419,7 +425,7 @@ export function ListingEditor({
         {(product.infoStatus === "error" || product.priceStatus === "error") && (
           <div role="alert" className="rounded-xl border border-flaw px-4 py-3 text-sm text-flaw">
             {product.infoStatus === "error" && <p>AI 填寫失敗：{product.infoError}</p>}
-            {product.priceStatus === "error" && <p>自動查行情失敗：{product.priceError}</p>}
+            {product.priceStatus === "error" && <p>查行情失敗：{product.priceError}</p>}
           </div>
         )}
 
@@ -649,6 +655,23 @@ export function ListingEditor({
                           {listing.price === String(stats.suggested) ? "已套用" : "套用"} {formatPrice(String(stats.suggested))}
                         </button>
                       </>
+                    )}
+                    {noted && (rangeText(noted) || noted.suggested) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                        <span className="text-muted">
+                          AI 查到的二手行情 {rangeText(noted) || "不明"}
+                        </span>
+                        {noted.suggested && (
+                          <button
+                            type="button"
+                            onClick={() => onField("price", String(noted.suggested))}
+                            disabled={listing.price === String(noted.suggested)}
+                            className={`${btnSecondary} !text-sm`}
+                          >
+                            套用建議價 {formatPrice(String(noted.suggested))}
+                          </button>
+                        )}
+                      </div>
                     )}
                     <div className="mt-5 grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
                       <label className="block min-w-0">

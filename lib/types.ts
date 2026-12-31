@@ -129,9 +129,23 @@ export interface ApiImage {
   name?: string;
 }
 
+/** 「AI 模型」選單的一項 */
+export interface AiModel {
+  id: string;
+  label: string;
+}
+
+/** GET /api/models */
+export interface ModelsResponseBody {
+  defaultModel: string;
+  models: AiModel[];
+}
+
 /** POST /api/group：把多張照片依「同一件商品」分組，不產生商品資訊。 */
 export interface GroupRequestBody {
   images: ApiImage[];
+  /** 選單選的模型；沒給就用伺服器預設 */
+  model?: string;
 }
 
 export interface GroupResponseBody {
@@ -142,6 +156,8 @@ export interface GroupResponseBody {
 /** POST /api/recognize：同一件商品的多張照片 → 商品資訊。 */
 export interface RecognizeRequestBody {
   images: ApiImage[];
+  /** 選單選的模型；沒給就用伺服器預設 */
+  model?: string;
 }
 
 export interface RecognizeResponseBody {
@@ -156,6 +172,7 @@ export interface RecognizeResponseBody {
 export interface PriceRequestBody {
   query: string;
   condition?: string;
+  model?: string;
 }
 
 export interface PriceSource {

@@ -1,13 +1,10 @@
 import { NextResponse } from "next/server";
-import {
-  lookupPrice,
-  MissingApiKeyError,
-  EmptyModelResponseError,
-} from "@/lib/recognize";
+import { EmptyModelResponseError, MissingApiKeyError, resolveModel } from "@/lib/gemini";
+import { lookupPrice } from "@/lib/recognize";
 import type { PriceRequestBody, PriceResponseBody } from "@/lib/types";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 /** 用 Gemini + Google 搜尋查二手行情，回傳價格區間與來源連結。 */
 export async function POST(request: Request) {
@@ -26,7 +23,7 @@ export async function POST(request: Request) {
     typeof body.condition === "string" ? body.condition.trim().slice(0, 40) : undefined;
 
   try {
-    const result = await lookupPrice(query, condition);
+    const result = await lookupPrice(query, condition, resolveModel(body.model));
     return NextResponse.json(result satisfies PriceResponseBody);
   } catch (error) {
     if (error instanceof MissingApiKeyError) {

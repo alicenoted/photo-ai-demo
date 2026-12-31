@@ -1,3 +1,15 @@
+/** 換個模型就可能解決的錯誤：額度用完、流量上限，或模型已停用 */
+export function isModelIssue(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error);
+  return /\b429\b|RESOURCE_EXHAUSTED|quota/i.test(raw) || isModelGone(raw);
+}
+
+export const isModelGone = (raw: string) =>
+  /models\/\S+ is not found|model\S* .*no longer available/i.test(raw);
+
+/** 每日額度用完，或這個模型沒有免費額度（limit: 0）：等幾秒重試也沒用 */
+const isDailyLimit = (raw: string) => /PerDay|limit: 0\b/i.test(raw);
+
 /**
  * POST JSON，遇到 429（免費額度限流）或 5xx 時指數退避重試。
  */
@@ -19,6 +31,7 @@ export async function postJsonWithRetry<T>(
     const errBody = (await res.json().catch(() => ({}))) as { error?: string };
     lastError = errBody.error ?? `HTTP ${res.status}`;
 
+    if (isModelGone(lastError) || isDailyLimit(lastError)) break;
     const isRateLimit = res.status === 429 || /\b429\b/.test(lastError);
     const isServerErr = res.status >= 500 || /\b5\d\d\b/.test(lastError);
     if ((!isRateLimit && !isServerErr) || attempt === maxAttempts) break;
