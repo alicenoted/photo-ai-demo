@@ -3,13 +3,15 @@
 // 跨裝置同步（照片頁）。
 //
 // 每次同步：
-//   1. 上傳這台裝置還沒上傳過的照片（一張只傳一次）
-//   2. 比對每筆照片／商品的指紋，找出這台裝置改過的、刪掉的
-//   3. 有改動 → 送到雲端逐筆合併（POST）；沒改動 → 只讀雲端（GET，不耗寫入額度）
-//   4. 把合併結果套回畫面（同步期間又被你改過的那筆先保留，下次再送）
+//   1. 比對每筆照片／商品的指紋，找出這台裝置改過的、刪掉的
+//   2. 有改動 → 送到雲端逐筆合併（POST）；沒改動 → 只讀雲端（GET，不耗寫入額度）
+//   3. 把合併結果套回畫面（同步期間又被你改過的那筆先保留，下次再送）
+//   4. 上傳這台裝置還沒上傳過的照片（一張只傳一次）。失敗的跳過，不擋其他照片
 //   5. 下載其他裝置新增的照片
 //
-// 什麼時候同步：打開頁面、改動後 6 秒、切回這個分頁（最多每分鐘一次）、每 5 分鐘、按「立即同步」。
+// 商品資料先送、照片後傳：照片很多或手機中途鎖定時，其他裝置至少看得到商品和已傳完的照片。
+//
+// 什麼時候同步：打開頁面、改動後 6 秒、切回這個分頁（最多每分鐘一次）、每 5 分鐘、失敗後 30 秒、按「立即同步」。
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { friendlyError } from "@/lib/error-text";
@@ -38,6 +40,12 @@ export const SYNC_KEY_STORAGE = "photo-demo:syncKey";
 const PUSH_DELAY = 6_000;
 const PULL_MIN_GAP = 60_000;
 const PULL_INTERVAL = 5 * 60_000;
+/** 有照片沒傳成功時，多久後自動再試 */
+const RETRY_DELAY = 30_000;
+/** 同時上傳幾張 */
+const UPLOAD_PARALLEL = 3;
+/** 連續失敗這麼多張就先停（多半是斷線），等下次再試 */
+const UPLOAD_GIVE_UP = 6;
 
 export type SyncPhase = "off" | "idle" | "syncing" | "error";
 
@@ -239,6 +247,54 @@ export function useSync({
     [photosRef, productsRef, setPhotos, setProducts]
   );
 
+  // ---------- 上傳這台裝置的照片 ----------
+
+  /** 回傳沒傳成功的張數；密語錯誤或伺服器沒設定時直接丟出 */
+  const uploadPhotos = useCallback(
+    async (st: SyncState): Promise<{ failed: number; error?: unknown }> => {
+      const uploaded = new Set(st.uploaded);
+      const queue = photosRef.current.filter((p) => !uploaded.has(p.id));
+      const total = queue.length;
+      let next = 0;
+      let ok = 0;
+      let streak = 0;
+      let error: unknown;
+      let fatal: unknown;
+      const worker = async () => {
+        while (next < total && !fatal && streak < UPLOAD_GIVE_UP) {
+          const p = queue[next++];
+          // 等待期間被刪掉的不用傳
+          if (!photosRef.current.some((x) => x.id === p.id)) {
+            ok++;
+            continue;
+          }
+          setStatus((s) => ({ ...s, phase: "syncing", message: `上傳照片 ${ok + 1}/${total}，請先不要關掉這一頁` }));
+          try {
+            const blob = await photoUploadBlob(p);
+            await api(`/api/sync/photo?id=${encodeURIComponent(p.id)}`, {
+              method: "PUT",
+              headers: { "Content-Type": "image/jpeg" },
+              body: blob,
+            });
+            st.uploaded.push(p.id);
+            ok++;
+            streak = 0;
+            // 每張都記下來：手機中途關掉頁面，下次從這裡接著傳
+            await saveSyncState(st);
+          } catch (e) {
+            if (e instanceof SyncHttpError && (e.status === 401 || e.status === 503)) fatal = e;
+            error = e;
+            streak++;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: UPLOAD_PARALLEL }, worker));
+      if (fatal) throw fatal;
+      return { failed: total - ok, error };
+    },
+    [api, photosRef]
+  );
+
   // ---------- 下載其他裝置的照片 ----------
 
   const downloadMissing = useCallback(
@@ -292,23 +348,7 @@ export function useSync({
       try {
         const st = await getState();
 
-        // 1. 上傳照片
-        const uploaded = new Set(st.uploaded);
-        const toUpload = photosRef.current.filter((p) => !uploaded.has(p.id));
-        for (let i = 0; i < toUpload.length; i++) {
-          const p = toUpload[i];
-          setStatus((s) => ({ ...s, message: `上傳照片 ${i + 1}/${toUpload.length}` }));
-          const blob = await photoUploadBlob(p);
-          await api(`/api/sync/photo?id=${encodeURIComponent(p.id)}`, {
-            method: "PUT",
-            headers: { "Content-Type": "image/jpeg" },
-            body: blob,
-          });
-          st.uploaded.push(p.id);
-          if (i % 5 === 4) await saveSyncState(st);
-        }
-
-        // 2–3. 有改動才寫，沒改動只讀
+        // 1–2. 有改動才寫，沒改動只讀
         const { doc, sent, dirty } = buildDoc(st);
         setStatus((s) => ({ ...s, message: "同步資料…" }));
         const res = dirty || force
@@ -320,16 +360,33 @@ export function useSync({
           : await api<{ doc: SyncDoc }>("/api/sync/state");
         lastPullRef.current = Date.now();
 
-        // 4. 套回畫面（只讀時沒有 sent：用上次同步的指紋判斷）
+        // 3. 套回畫面（只讀時沒有 sent：用上次同步的指紋判斷）
         apply(res.doc, dirty || force ? sent : null, st);
+
+        await saveSyncState(st);
+
+        // 4. 上傳照片
+        const { failed, error } = await uploadPhotos(st);
 
         // 5. 下載其他裝置的照片
         const waiting = await downloadMissing(res.doc, st);
 
         st.lastSyncAt = Date.now();
         await saveSyncState(st);
-        setStatus({ phase: "idle", lastSyncAt: st.lastSyncAt, waiting });
+        if (failed > 0) {
+          const reason = friendlyError(error, "sync", "");
+          setStatus({
+            phase: "error",
+            message: `還有 ${failed} 張照片沒上傳成功，其他資料已同步。開著這一頁會自動再試。${reason}`,
+            lastSyncAt: st.lastSyncAt,
+            waiting,
+          });
+        } else {
+          setStatus({ phase: "idle", lastSyncAt: st.lastSyncAt, waiting });
+        }
       } catch (e) {
+        // 切回這一頁時馬上再試，不用等一分鐘
+        lastPullRef.current = 0;
         await saveSyncState(stateRef.current ?? { rev: {}, uploaded: [] }).catch(() => {});
         if (e instanceof SyncHttpError && e.code === "BAD_KEY") {
           // 伺服器的密語換了：請使用者重新輸入
@@ -352,7 +409,7 @@ export function useSync({
         }
       }
     },
-    [api, apply, buildDoc, downloadMissing, getState, photosRef]
+    [api, apply, buildDoc, downloadMissing, getState, uploadPhotos]
   );
 
   // ---------- 何時同步 ----------
@@ -391,6 +448,15 @@ export function useSync({
       clearInterval(timer);
     };
   }, [restored, key, runSync]);
+
+  // 沒同步成功：過一會自動再試
+  useEffect(() => {
+    if (!key || status.phase !== "error") return;
+    const t = setTimeout(() => {
+      if (document.visibilityState === "visible") runSync();
+    }, RETRY_DELAY);
+    return () => clearTimeout(t);
+  }, [key, status, runSync]);
 
   // ---------- 開啟／關閉 ----------
 
