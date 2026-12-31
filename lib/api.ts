@@ -7,6 +7,13 @@ export function isModelIssue(error: unknown): boolean {
 export const isModelGone = (raw: string) =>
   /models\/\S+ is not found|model\S* .*no longer available/i.test(raw);
 
+/**
+ * 查價被拒絕是因為 Google 搜尋的額度，不是模型的：同一把金鑰每個模型都會被拒絕，換模型沒用。
+ * （Google 只回 429，沒說是哪一種額度；看照片填資料同時是正常的。）
+ */
+export const isSearchQuota = (raw: string) =>
+  /^Price lookup failed:/.test(raw) && /\b429\b|RESOURCE_EXHAUSTED/.test(raw);
+
 /** 每日額度用完，或這個模型沒有免費額度（limit: 0）：等幾秒重試也沒用 */
 const isDailyLimit = (raw: string) => /PerDay|limit: 0\b/i.test(raw);
 
@@ -38,6 +45,8 @@ export async function postJsonWithRetry<T>(
     const isRateLimit = res.status === 429 || /\b429\b/.test(lastError);
     const isServerErr = res.status >= 500 || /\b5\d\d\b/.test(lastError);
     if ((!isRateLimit && !isServerErr) || attempt === maxAttempts) break;
+    // 搜尋額度：只重試一次（可能只是一分鐘內查太多），還是不行就別再等
+    if (isSearchQuota(lastError) && attempt >= 2) break;
 
     const baseMs = isRateLimit ? 7000 : 1500;
     const backoffMs = baseMs * 2 ** (attempt - 1) + Math.random() * 1000;

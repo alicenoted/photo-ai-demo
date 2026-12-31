@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compressImage, type CompressedImage } from "@/lib/compress";
-import { isModelIssue, postJsonWithRetry } from "@/lib/api";
+import { isModelIssue, isSearchQuota, postJsonWithRetry } from "@/lib/api";
 import { friendlyError } from "@/lib/error-text";
 import {
   clearWorkspace,
@@ -123,7 +123,7 @@ export default function Home() {
   const [model, setModel] = useState("");
   const [modelInfo, setModelInfo] = useState<ModelsResponseBody | null>(null);
   /** 模型額度用完或停用：顯示提示，直接在上面換模型 */
-  const [modelIssue, setModelIssue] = useState<string | null>(null);
+  const [modelIssue, setModelIssue] = useState<{ text: string; canSwitch: boolean } | null>(null);
   const [priceBatch, setPriceBatch] = useState<PriceBatch | null>(null);
   const [zoomId, setZoomId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -193,7 +193,10 @@ export default function Home() {
       return await postJsonWithRetry<T>(url, { ...body, model: used || undefined }, undefined, signal);
     } catch (e) {
       // 等待期間已經換了模型，就不用再提示
-      if (isModelIssue(e) && modelRef.current === used) setModelIssue(friendlyError(e, "ai"));
+      if (isModelIssue(e) && modelRef.current === used) {
+        const canSwitch = !isSearchQuota(e instanceof Error ? e.message : "");
+        setModelIssue({ text: friendlyError(e, "ai"), canSwitch });
+      }
       throw e;
     }
   }, []);
@@ -1030,9 +1033,18 @@ export default function Home() {
           role="alert"
           className="fixed z-50 top-3 inset-x-3 mx-auto max-w-[460px] rounded-xl border border-flaw bg-surface p-4 shadow-xl text-[15px] flex flex-col gap-3"
         >
-          <p>{modelIssue}</p>
+          <p>{modelIssue.text}</p>
           <div className="flex items-center gap-2">
-            {modelInfo ? (
+            {!modelIssue.canSwitch ? (
+              <a
+                href="https://aistudio.google.com/rate-limit"
+                target="_blank"
+                rel="noreferrer"
+                className={`${btnSecondary} flex-1`}
+              >
+                查看用量
+              </a>
+            ) : modelInfo ? (
               <ModelPicker
                 models={modelInfo.models}
                 value={model || modelInfo.defaultModel}
