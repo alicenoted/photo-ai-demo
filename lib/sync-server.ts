@@ -72,7 +72,8 @@ const blobStorage: Storage = {
     const res = await get(STATE_PATH, { access: "private", useCache: false });
     if (!res || res.statusCode !== 200) return { doc: emptyDoc(), etag: null };
     const text = await new Response(res.stream).text();
-    return { doc: sanitizeDoc(JSON.parse(text)), etag: res.blob.etag };
+    // 資料大到會被 CDN 壓縮時，etag 會變成 W/"…"，寫入時的 ifMatch 不認得，每次都當成衝突
+    return { doc: sanitizeDoc(JSON.parse(text)), etag: res.blob.etag.replace(/^W\//, "") };
   },
   async writeState(doc, etag) {
     try {
